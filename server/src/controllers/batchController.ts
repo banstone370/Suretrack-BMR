@@ -6,7 +6,7 @@ import { ProcessTemplate } from '../models/ProcessTemplate.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { BatchStatus } from '../types/enums.js';
 import { AppError, ok } from '../utils/errors.js';
-import { addMonths, buildBatchNoPrefix, formatBatchNo } from '../utils/batchNo.js';
+import { buildBatchNoPrefix, formatBatchNo } from '../utils/batchNo.js';
 import { streamBmrPdf } from '../pdf/bmrGenerator.js';
 import { streamTemplateBmrPdf, DEFAULT_SECTION_ORDER } from '../pdf/bmrTemplateGenerator.js';
 import {
@@ -78,7 +78,8 @@ export async function listBatches(req: Request, res: Response, next: NextFunctio
           catalogueNo: b.catalogueNo,
           batchSize: b.batchSize,
           manufacturingDate: b.manufacturingDate,
-          expiryDate: b.expiryDate,
+          sterilityDate: b.sterilityDate ?? null,
+          expiryDate: b.expiryDate ?? null,
           status: b.status,
           progressPercent: batchProgressPercent(b.status),
           createdAt: b.createdAt,
@@ -103,12 +104,11 @@ export async function getBatch(req: Request, res: Response, next: NextFunction) 
 
 export async function createBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    const { productId, batchNo, batchSize, manufacturingDate, expiryDate } = req.body as {
+    const { productId, batchNo, batchSize, manufacturingDate } = req.body as {
       productId: string;
       batchNo?: string;
       batchSize: number;
       manufacturingDate: string | Date;
-      expiryDate?: string | Date;
     };
 
     if (!Types.ObjectId.isValid(productId)) {
@@ -129,11 +129,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     }
 
     const mfgDate = new Date(manufacturingDate);
-    // Expiry is one day before the sterility date plus the product shelf life,
-    // e.g. sterility 26/11/2026 + 5 years -> 25/11/2031.
-    const autoExpiry = addMonths(mfgDate, product.shelfLifeMonths);
-    autoExpiry.setDate(autoExpiry.getDate() - 1);
-    const expDate = expiryDate ? new Date(expiryDate) : autoExpiry;
+    // Sterility & expiry dates are stamped when sterilization starts, not here.
 
     const resolvedBatchNo =
       batchNo?.trim() || (await nextBatchNo(product.catalogueNo, mfgDate));
@@ -156,12 +152,13 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     const batch = await Batch.create({
       batchNo: resolvedBatchNo,
       productId: product.id,
-      productName: product.name,
+      // Size/spec is appended to the product name on the record, e.g.
+      // "PCN CATHETER WITH NEEDLE 10X22".
+      productName: product.size ? `${product.name} ${product.size}`.trim() : product.name,
       catalogueNo: product.catalogueNo,
       size: product.size,
       batchSize,
       manufacturingDate: mfgDate,
-      expiryDate: expDate,
       status: BatchStatus.DRAFT,
       statusHistory: [
         {
@@ -205,6 +202,11 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
                       fields: section.fields ?? [],
                       labels: section.labels ?? undefined,
                       enabled: section.enabled !== false,
+                      instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
+                      instructionsEnabled: section.instructionsEnabled !== false,
+                      tableEnabled: section.tableEnabled !== false,
+                      image: section.image ?? undefined,
+                      imageCaption: section.imageCaption ?? undefined,
                     })),
                   }
                 : {}),
@@ -448,9 +450,62 @@ export async function saveCustomSections(req: Request, res: Response, next: Next
     const stages = { ...((batch.stages ?? {}) as Record<string, unknown>) };
     const current = (stages.customSections ?? {}) as Record<string, unknown>;
     const nextSections: Record<string, unknown> = { ...current };
+
+    // Field definitions (incl. per-field authorization) live on the snapshot.
+    const snapshot = (batch.processParamsSnapshot ?? {}) as Record<string, any>;
+    const cfgByKey = new Map<string, any>();
+    for (const section of Array.isArray(snapshot.sections) ? snapshot.sections : []) {
+      if (section?.key) cfgByKey.set(String(section.key), section);
+    }
+
+    const user = req.user!;
+    const fieldAllowed = (field: Record<string, any>): boolean => {
+      const roles = Array.isArray(field.roles) ? field.roles : [];
+      const users = Array.isArray(field.users) ? field.users : [];
+      if (roles.length === 0 && users.length === 0) return true;
+      if (user.role === 'ADMIN') return true;
+      if (roles.includes(user.role)) return true;
+      return users.includes(user.id);
+    };
+
+    /** Restricted fields: only authorized users may change them, and a select
+     *  value must be one of the configured known values (authorized users). */
     for (const [key, value] of Object.entries(input)) {
       const rows = Array.isArray(value?.rows) ? value.rows.slice(0, 200) : [];
-      nextSections[key] = { rows };
+      const cfg = cfgByKey.get(key);
+      const fields: Array<Record<string, any>> = Array.isArray(cfg?.fields) ? cfg.fields : [];
+      const storedRows: Array<Record<string, unknown>> = Array.isArray(
+        (current[key] as any)?.rows,
+      )
+        ? ((current[key] as any).rows as Array<Record<string, unknown>>)
+        : [];
+
+      const cleaned = rows.map((row, index) => {
+        if (fields.length === 0) return row;
+        const out: Record<string, unknown> = { ...row };
+        const stored = storedRows[index];
+        for (const field of fields) {
+          const fieldKey = String(field?.key ?? '');
+          if (!fieldKey) continue;
+          const options: string[] = Array.isArray(field.options) ? field.options : [];
+          const incoming = out[fieldKey];
+          const hasValue =
+            incoming !== undefined && incoming !== null && String(incoming).trim() !== '';
+          const allowed =
+            fieldAllowed(field) &&
+            (!hasValue ||
+              options.length === 0 ||
+              (field.type === 'select' || field.type === 'radio'
+                ? options.includes(String(incoming))
+                : true));
+          if (allowed) continue;
+          if (stored && stored[fieldKey] !== undefined) out[fieldKey] = stored[fieldKey];
+          else delete out[fieldKey];
+        }
+        return out;
+      });
+
+      nextSections[key] = { rows: cleaned };
     }
     stages.customSections = nextSections;
     batch.stages = stages;

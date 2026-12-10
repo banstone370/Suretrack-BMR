@@ -8,6 +8,10 @@ import { createUserSchema } from '../validators/index.js';
 const router = Router();
 
 router.use(requireAuth);
+
+// Lightweight user list for template editors (before the users:manage guard).
+router.get('/options', requirePermission('products:manage'), authController.listUserOptions);
+
 router.use(requirePermission('users:manage'));
 
 router.get('/', authController.listUsers);

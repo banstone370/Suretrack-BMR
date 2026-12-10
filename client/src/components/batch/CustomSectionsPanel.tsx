@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useAuth } from '../../features/auth/AuthContext';
 
 type FieldType =
   | 'text'
@@ -17,8 +18,13 @@ interface SectionField {
   key: string;
   label: string;
   type: FieldType;
+  /** Known values: choices for select/radio, suggestions otherwise. */
   options?: string[];
   required?: boolean;
+  /** Roles allowed to change this field. */
+  roles?: string[];
+  /** Specific user ids allowed to change this field. */
+  users?: string[];
 }
 
 interface SectionConfig {
@@ -73,6 +79,7 @@ export function CustomSectionsPanel({
   canEdit,
 }: Props) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const sections = useMemo<SectionConfig[]>(() => {
     const list = processParamsSnapshot.sections;
     if (!Array.isArray(list)) return [];
@@ -139,6 +146,24 @@ export function CustomSectionsPanel({
     }));
   }
 
+  /** Mirrors the server rule: restricted fields may only be changed by listed roles/users. */
+  function canEnter(field: SectionField): boolean {
+    const restricted = (field.roles?.length ?? 0) > 0 || (field.users?.length ?? 0) > 0;
+    if (!restricted) return true;
+    if (!user) return false;
+    if (user.role === 'ADMIN') return true;
+    if (field.roles?.includes(user.role)) return true;
+    if (field.users?.includes(user.id)) return true;
+    return false;
+  }
+
+  /** Stable datalist id so text/number/textarea fields can offer their known values. */
+  function suggestionListId(sectionKey: string, field: SectionField): string | null {
+    if (!field.options || field.options.length === 0) return null;
+    if (field.type !== 'text' && field.type !== 'textarea' && field.type !== 'number') return null;
+    return `dl-${sectionKey}-${field.key}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+  }
+
   return (
     <section className="space-y-4 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -199,37 +224,54 @@ export function CustomSectionsPanel({
                         const value = row[field.key];
                         const set = (v: unknown) =>
                           updateRow(section.key, rowIndex, field.key, v);
+                        const restricted = !canEnter(field);
+                        const disabled = !canEdit || restricted;
+                        const listId = suggestionListId(section.key, field);
+                        const listAttr: { list?: string } = listId ? { list: listId } : {};
+                        const suggestions = listId ? (
+                          <datalist id={listId}>
+                            {(field.options ?? []).map((option) => (
+                              <option key={option} value={option} />
+                            ))}
+                          </datalist>
+                        ) : null;
                         return (
                           <td key={field.key} className="px-2 py-1.5">
                             {field.type === 'textarea' ? (
-                              <textarea
-                                disabled={!canEdit}
-                                rows={2}
-                                value={String(value ?? '')}
-                                onChange={(e) => set(e.target.value)}
-                                className={inputClass}
-                              />
+                              <>
+                                <textarea
+                                  disabled={disabled}
+                                  rows={2}
+                                  {...listAttr}
+                                  value={String(value ?? '')}
+                                  onChange={(e) => set(e.target.value)}
+                                  className={inputClass}
+                                />
+                                {suggestions}
+                              </>
                             ) : field.type === 'select' ? (
-                              <select
-                                disabled={!canEdit}
-                                value={String(value ?? '')}
-                                onChange={(e) => set(e.target.value)}
-                                className={inputClass}
-                              >
-                                <option value="">Select</option>
-                                {(field.options ?? []).map((option) => (
-                                  <option key={option} value={option}>
-                                    {option}
-                                  </option>
-                                ))}
-                              </select>
+                              <>
+                                <select
+                                  disabled={disabled}
+                                  value={String(value ?? '')}
+                                  onChange={(e) => set(e.target.value)}
+                                  className={inputClass}
+                                >
+                                  <option value="">Select</option>
+                                  {(field.options ?? []).map((option) => (
+                                    <option key={option} value={option}>
+                                      {option}
+                                    </option>
+                                  ))}
+                                </select>
+                              </>
                             ) : field.type === 'radio' ? (
                               <div className="mt-1 flex flex-wrap gap-2">
                                 {(field.options ?? []).map((option) => (
                                   <label key={option} className="flex items-center gap-1 text-xs">
                                     <input
                                       type="radio"
-                                      disabled={!canEdit}
+                                      disabled={disabled}
                                       name={`${section.key}-${rowIndex}-${field.key}`}
                                       checked={value === option}
                                       onChange={() => set(option)}
@@ -241,33 +283,42 @@ export function CustomSectionsPanel({
                             ) : field.type === 'checkbox' ? (
                               <input
                                 type="checkbox"
-                                disabled={!canEdit}
+                                disabled={disabled}
                                 checked={Boolean(value)}
                                 onChange={(e) => set(e.target.checked)}
                                 className="mt-2 h-4 w-4"
                               />
                             ) : (
-                              <input
-                                type={
-                                  field.type === 'number'
-                                    ? 'number'
-                                    : field.type === 'date'
-                                      ? 'date'
-                                      : field.type === 'time'
-                                        ? 'time'
-                                        : 'text'
-                                }
-                                disabled={!canEdit}
-                                value={String(value ?? '')}
-                                onChange={(e) =>
-                                  set(
+                              <>
+                                <input
+                                  type={
                                     field.type === 'number'
-                                      ? Number(e.target.value)
-                                      : e.target.value,
-                                  )
-                                }
-                                className={inputClass}
-                              />
+                                      ? 'number'
+                                      : field.type === 'date'
+                                        ? 'date'
+                                        : field.type === 'time'
+                                          ? 'time'
+                                          : 'text'
+                                  }
+                                  disabled={disabled}
+                                  list={listId ?? undefined}
+                                  value={String(value ?? '')}
+                                  onChange={(e) =>
+                                    set(
+                                      field.type === 'number'
+                                        ? Number(e.target.value)
+                                        : e.target.value,
+                                    )
+                                  }
+                                  className={inputClass}
+                                />
+                                {suggestions}
+                              </>
+                            )}
+                            {restricted && (
+                              <p className="mt-1 text-[11px] leading-tight text-muted">
+                                Restricted — only authorised users can enter this
+                              </p>
                             )}
                           </td>
                         );

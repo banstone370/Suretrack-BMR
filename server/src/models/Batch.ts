@@ -25,7 +25,10 @@ export interface IBatch extends Document {
   size?: string;
   batchSize: number;
   manufacturingDate: Date;
-  expiryDate: Date;
+  /** Stamped when sterilization starts (sterility date = sterilization start date). */
+  sterilityDate?: Date;
+  /** Stamped with the sterility date: sterility date + shelf life - 1 day. */
+  expiryDate?: Date;
   status: BatchStatus;
   previousStatus?: BatchStatus;
   statusHistory: Array<{
@@ -71,7 +74,8 @@ const batchSchema = new Schema<IBatch>(
     size: { type: String, trim: true },
     batchSize: { type: Number, required: true, min: 1 },
     manufacturingDate: { type: Date, required: true },
-    expiryDate: { type: Date, required: true },
+    sterilityDate: { type: Date },
+    expiryDate: { type: Date },
     status: {
       type: String,
       enum: Object.values(BatchStatus),

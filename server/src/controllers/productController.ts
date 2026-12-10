@@ -6,7 +6,7 @@ import type { IBatch } from '../models/Batch.js';
 import { renderBmrPdf } from '../pdf/bmrTemplateGenerator.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { AppError, ok } from '../utils/errors.js';
-import { DEFAULT_STAGES, updateProductTemplateSchema } from '../validators/index.js';
+import { DEFAULT_STAGES, updateProductSchema, updateProductTemplateSchema } from '../validators/index.js';
 
 type TemplateBody = z.infer<typeof updateProductTemplateSchema>;
 type SectionsInput = TemplateBody['sections'];
@@ -44,9 +44,15 @@ function normalizeSections(list: SectionsInput) {
         options: (field.options ?? []).map((option) => option.trim()).filter(Boolean),
         required: field.required === true,
         roles: (field.roles ?? []).map((role) => role.trim()).filter(Boolean),
+        users: (field.users ?? []).map((id) => id.trim()).filter(Boolean),
       })),
       labels: Object.keys(labels).length > 0 ? labels : undefined,
       enabled: section.enabled !== false,
+      instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
+      instructionsEnabled: section.instructionsEnabled !== false,
+      tableEnabled: section.tableEnabled !== false,
+      image: section.image || undefined,
+      imageCaption: section.imageCaption?.trim() || undefined,
     };
   });
 }
@@ -73,6 +79,11 @@ function snapshotSections(list: Array<Record<string, any>>) {
     fields: Array.isArray(section.fields) ? section.fields : [],
     labels: section.labels ?? undefined,
     enabled: section.enabled !== false,
+    instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
+    instructionsEnabled: section.instructionsEnabled !== false,
+    tableEnabled: section.tableEnabled !== false,
+    image: section.image ?? undefined,
+    imageCaption: section.imageCaption ?? undefined,
   }));
 }
 
@@ -214,6 +225,69 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
 
     const populated = await Product.findById(product.id).populate('processTemplateId');
     res.status(201).json(ok(populated));
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Edit product master fields (name, size/spec, shelf life, ...). */
+export async function updateProduct(req: Request, res: Response, next: NextFunction) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) throw new AppError(404, 'NOT_FOUND', 'Product not found');
+
+    const body = req.body as z.infer<typeof updateProductSchema>;
+    if (
+      body.catalogueNo !== undefined &&
+      body.catalogueNo.toUpperCase() !== product.catalogueNo
+    ) {
+      const clash = await Product.findOne({
+        catalogueNo: body.catalogueNo.toUpperCase(),
+        _id: { $ne: product._id },
+      });
+      if (clash) throw new AppError(409, 'CONFLICT', 'Catalogue number already exists');
+    }
+
+    const oldValue = {
+      name: product.name,
+      catalogueNo: product.catalogueNo,
+      size: product.size,
+      shelfLifeMonths: product.shelfLifeMonths,
+      defaultBatchSize: product.defaultBatchSize,
+      description: product.description,
+      isActive: product.isActive,
+    };
+
+    if (body.name !== undefined) product.name = body.name;
+    if (body.catalogueNo !== undefined) product.catalogueNo = body.catalogueNo.toUpperCase();
+    if (body.size !== undefined) product.size = body.size || undefined;
+    if (body.description !== undefined) product.description = body.description || undefined;
+    if (body.defaultBatchSize !== undefined) product.defaultBatchSize = body.defaultBatchSize;
+    if (body.shelfLifeMonths !== undefined) product.shelfLifeMonths = body.shelfLifeMonths;
+    if (body.isActive !== undefined) product.isActive = body.isActive;
+
+    await product.save();
+
+    await writeAudit({
+      actor: req.user,
+      action: 'UPDATE_PRODUCT',
+      entityType: 'Product',
+      entityId: product.id,
+      oldValue,
+      newValue: {
+        name: product.name,
+        catalogueNo: product.catalogueNo,
+        size: product.size,
+        shelfLifeMonths: product.shelfLifeMonths,
+        defaultBatchSize: product.defaultBatchSize,
+        description: product.description,
+        isActive: product.isActive,
+      },
+      req,
+    });
+
+    const populated = await Product.findById(product.id).populate('processTemplateId');
+    res.json(ok(populated));
   } catch (err) {
     next(err);
   }
@@ -389,7 +463,7 @@ export async function previewProductTemplate(req: Request, res: Response, next: 
 
     const batch = {
       batchNo: 'PREVIEW',
-      productName: product.name,
+      productName: product.size ? `${product.name} ${product.size}`.trim() : product.name,
       catalogueNo: product.catalogueNo,
       size: product.size,
       batchSize: product.defaultBatchSize ?? 0,

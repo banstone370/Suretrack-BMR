@@ -1,3 +1,4 @@
+import { Pencil } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
@@ -26,6 +27,16 @@ const EMPTY_FORM = {
   ipqcChecks: 'Dust free\nBurr free\nForeign particle free',
 };
 
+/** Product-master fields only (no process template) used by the edit form. */
+const EMPTY_EDIT_FORM = {
+  name: '',
+  catalogueNo: '',
+  size: '',
+  description: '',
+  defaultBatchSize: '10000',
+  expiryYears: '5',
+};
+
 function parseLines(value: string): string[] {
   return value
     .split('\n')
@@ -45,6 +56,9 @@ export function ProductsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState(EMPTY_EDIT_FORM);
+  const [editError, setEditError] = useState('');
 
   const products = useQuery({
     queryKey: ['products'],
@@ -95,19 +109,75 @@ export function ProductsPage() {
     },
   });
 
+  const update = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        name: editForm.name.trim(),
+        catalogueNo: editForm.catalogueNo.trim(),
+        size: editForm.size.trim(),
+        description: editForm.description.trim(),
+        defaultBatchSize: Number(editForm.defaultBatchSize),
+        shelfLifeMonths: Math.round(Number(editForm.expiryYears) * 12),
+      };
+      const { data } = await api.put<ApiResponse<Product>>(
+        `/products/${editingProductId}`,
+        payload,
+      );
+      return data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      setEditingProductId(null);
+      setEditError('');
+    },
+    onError: (err: unknown) => {
+      setEditError(
+        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data
+          ?.error?.message ?? 'Failed to update product',
+      );
+    },
+  });
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
     create.mutate();
   }
 
+  function onEditSubmit(e: FormEvent) {
+    e.preventDefault();
+    setEditError('');
+    update.mutate();
+  }
+
   function setField(key: keyof typeof EMPTY_FORM, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function setEditField(key: keyof typeof EMPTY_EDIT_FORM, value: string) {
+    setEditForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function openEdit(product: Product) {
+    setShowForm(false);
+    setError('');
+    setEditingId(null);
+    setEditForm({
+      name: product.name,
+      catalogueNo: product.catalogueNo,
+      size: product.size ?? '',
+      description: product.description ?? '',
+      defaultBatchSize: String(product.defaultBatchSize ?? 10000),
+      expiryYears: String(product.shelfLifeMonths / 12),
+    });
+    setEditError('');
+    setEditingProductId(product._id);
   }
 
   const canManage = hasPermission('products:manage');
   const editingProduct = (products.data ?? []).find((p) => p._id === editingId) ?? null;
   const editingTemplate = editingProduct ? templateOf(editingProduct) : null;
+  const productToEdit = (products.data ?? []).find((p) => p._id === editingProductId) ?? null;
 
   return (
     <div className="space-y-5">
@@ -123,6 +193,8 @@ export function ProductsPage() {
             type="button"
             onClick={() => {
               setShowForm((v) => !v);
+              setEditingProductId(null);
+              setEditError('');
               setError('');
             }}
             className="inline-flex w-full items-center justify-center rounded-md bg-brand-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-800 sm:w-auto sm:py-2"
@@ -348,6 +420,108 @@ export function ProductsPage() {
         </form>
       )}
 
+      {canManage && productToEdit && (
+        <form
+          onSubmit={onEditSubmit}
+          className="space-y-5 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
+              Edit product
+            </h2>
+            <p className="text-xs text-muted">
+              {productToEdit.catalogueNo} · process template is not modified here
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-medium">
+              Product name
+              <input
+                required
+                value={editForm.name}
+                onChange={(e) => setEditField('name', e.target.value)}
+                placeholder="e.g. INTRODUCER NEEDLE"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Catalogue No.
+              <input
+                required
+                value={editForm.catalogueNo}
+                onChange={(e) => setEditField('catalogueNo', e.target.value)}
+                placeholder="e.g. IN-002"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Size / spec
+              <input
+                value={editForm.size}
+                onChange={(e) => setEditField('size', e.target.value)}
+                placeholder="e.g. 20X32 (gauge x length)"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium sm:col-span-2">
+              Description
+              <textarea
+                value={editForm.description}
+                onChange={(e) => setEditField('description', e.target.value)}
+                rows={2}
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Default batch size
+              <input
+                required
+                type="number"
+                min={1}
+                value={editForm.defaultBatchSize}
+                onChange={(e) => setEditField('defaultBatchSize', e.target.value)}
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Expiry duration (years)
+              <input
+                required
+                type="number"
+                min={1}
+                step="any"
+                value={editForm.expiryYears}
+                onChange={(e) => setEditField('expiryYears', e.target.value)}
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            {editError ? <p className="text-sm text-danger">{editError}</p> : <span />}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProductId(null);
+                  setEditError('');
+                }}
+                className="rounded-md border border-line px-4 py-2.5 text-sm hover:bg-brand-50 sm:py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={update.isPending}
+                className="rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-60 sm:py-2"
+              >
+                {update.isPending ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2">
         {(products.data ?? []).map((product) => {
           const template = templateOf(product);
@@ -415,17 +589,28 @@ export function ProductsPage() {
                       </p>
                     )}
                   </div>
+                </>
+              )}
 
-                  {canManage && (
+              {canManage && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(product)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-brand-900 hover:bg-brand-50"
+                  >
+                    <Pencil size={13} /> Edit
+                  </button>
+                  {template && (
                     <button
                       type="button"
                       onClick={() => setEditingId(product._id)}
-                      className="mt-3 rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-brand-900 hover:bg-brand-50"
+                      className="rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-brand-900 hover:bg-brand-50"
                     >
                       Edit BMR template
                     </button>
                   )}
-                </>
+                </div>
               )}
             </article>
           );

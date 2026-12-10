@@ -21,6 +21,7 @@ export interface IProcessField {
   options?: string[];
   required?: boolean;
   roles?: string[];
+  users?: string[];
 }
 
 /** A configurable section of the BMR: headings, wording, table text and print order. */
@@ -34,6 +35,11 @@ export interface IProcessSection {
   fields?: IProcessField[];
   labels?: Record<string, string>;
   enabled?: boolean;
+  instructionHeadingEnabled?: boolean;
+  instructionsEnabled?: boolean;
+  tableEnabled?: boolean;
+  image?: string;
+  imageCaption?: string;
 }
 
 export interface IProcessTemplate extends Document {
@@ -146,6 +152,13 @@ const processTemplateSchema = new Schema<IProcessTemplate>(
         // Free-form map of field id -> caption, e.g. { totalGood: 'Total good quantity:' }.
         labels: { type: Schema.Types.Mixed },
         enabled: { type: Boolean, default: true },
+        // Per-section print choices (absent = print everything).
+        instructionHeadingEnabled: { type: Boolean },
+        instructionsEnabled: { type: Boolean },
+        tableEnabled: { type: Boolean },
+        // Optional section image (PNG/JPEG data URL) printed under the heading.
+        image: { type: String },
+        imageCaption: { type: String },
       },
     ],
     isActive: { type: Boolean, default: true },

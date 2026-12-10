@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { ApiResponse, Product } from '../../types';
+import type { ApiResponse, Product, Role, UserOption } from '../../types';
 
 type Template = Exclude<NonNullable<Product['processTemplateId']>, string>;
 
@@ -37,7 +37,10 @@ interface SectionFieldRow {
   label: string;
   type: FieldType;
   options: string;
-  roles: string;
+  /** Role strings allowed to edit this field's value. */
+  roles: string[];
+  /** User ids allowed to edit this field's value. */
+  users: string[];
 }
 
 interface SectionRow {
@@ -50,6 +53,11 @@ interface SectionRow {
   fields: SectionFieldRow[];
   labels: Record<string, string>;
   enabled: boolean;
+  instructionHeadingEnabled: boolean;
+  instructionsEnabled: boolean;
+  tableEnabled: boolean;
+  image: string;
+  imageCaption: string;
 }
 
 interface SectionDef {
@@ -72,6 +80,20 @@ const FIELD_TYPES: Array<{ value: FieldType; label: string }> = [
   { value: 'radio', label: 'Radio button' },
   { value: 'checkbox', label: 'Checkbox / multiple choice' },
 ];
+
+/** Roles that can be granted edit access on a single table column. */
+const FIELD_ROLES: Role[] = [
+  'ADMIN',
+  'PRODUCTION_CHEMIST',
+  'QC_OFFICER',
+  'PACKING_OPERATOR',
+  'STERILIZATION_OPERATOR',
+  'QA_APPROVER',
+  'DISPATCH_USER',
+];
+
+/** Section images must stay under the server's 4,000,000 char data-URL cap. */
+const MAX_IMAGE_CHARS = 4_000_000;
 
 /** Every built-in BMR PDF section with its default headings and table columns. */
 const SECTION_DEFS: SectionDef[] = [
@@ -347,7 +369,8 @@ function makeFields(labels: string[]): SectionFieldRow[] {
     label,
     type: 'text',
     options: '',
-    roles: '',
+    roles: [],
+    users: [],
   }));
 }
 
@@ -363,8 +386,9 @@ function initialSections(t: Template): SectionRow[] {
       key: field.key,
       label: field.label,
       type: field.type,
-      options: (field.options ?? []).join(', '),
-      roles: (field.roles ?? []).join(', '),
+      options: (field.options ?? []).join('\n'),
+      roles: [...(field.roles ?? [])],
+      users: [...(field.users ?? [])],
     }));
     const fields =
       savedFields.length > 0
@@ -377,11 +401,19 @@ function initialSections(t: Template): SectionRow[] {
       custom: !def,
       title: section.title ?? '',
       instructionHeading: section.instructionHeading ?? '',
-      instructions: (section.instructions ?? []).join('\n'),
+      // The MANUFACTURING section prints the template-level manufacturing
+      // instruction, so its own (now removed) editor never holds a list.
+      instructions:
+        section.key === 'MANUFACTURING' ? '' : (section.instructions ?? []).join('\n'),
       tableHeading: section.tableHeading ?? '',
       fields,
       labels: { ...(section.labels ?? {}) },
       enabled: section.enabled !== false,
+      instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
+      instructionsEnabled: section.instructionsEnabled !== false,
+      tableEnabled: section.tableEnabled !== false,
+      image: section.image ?? '',
+      imageCaption: section.imageCaption ?? '',
     });
   }
   for (const def of SECTION_DEFS) {
@@ -402,6 +434,11 @@ function initialSections(t: Template): SectionRow[] {
       fields: makeFields(def.columns),
       labels: {},
       enabled: !legacyExtraOff,
+      instructionHeadingEnabled: true,
+      instructionsEnabled: true,
+      tableEnabled: true,
+      image: '',
+      imageCaption: '',
     });
   }
   return rows;
@@ -479,6 +516,20 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
   const [handleArmed, setHandleArmed] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
 
+  const usersQuery = useQuery({
+    queryKey: ['users', 'options'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<UserOption[]>>('/users/options');
+      return data.data;
+    },
+  });
+  const userOptions = usersQuery.data ?? [];
+
+  /** Per-section image file name / validation error (not sent to the server). */
+  const [imageStatus, setImageStatus] = useState<
+    Record<string, { name?: string; error?: string }>
+  >({});
+
   function buildPayload() {
     return {
       name: form.name.trim(),
@@ -513,27 +564,27 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
       sections: form.sections.map((section) => {
         const fields = section.fields
           .filter((field) => field.label.trim())
-          .map((field) => ({
-            key: field.key.trim() || field.label.trim().toLowerCase().replace(/\W+/g, '_'),
-            label: field.label.trim(),
-            type: field.type,
-            options:
-              field.type === 'select' || field.type === 'radio'
-                ? field.options
-                    .split(',')
-                    .map((option) => option.trim())
-                    .filter(Boolean)
-                : undefined,
-            roles: field.roles
-              .split(',')
-              .map((role) => role.trim())
-              .filter(Boolean),
-          }));
+          .map((field) => {
+            const options = field.options
+              .split(/[\n,]/)
+              .map((option) => option.trim())
+              .filter(Boolean);
+            return {
+              key: field.key.trim() || field.label.trim().toLowerCase().replace(/\W+/g, '_'),
+              label: field.label.trim(),
+              type: field.type,
+              options: options.length > 0 ? options : undefined,
+              roles: field.roles.length > 0 ? field.roles : undefined,
+              users: field.users.length > 0 ? field.users : undefined,
+            };
+          });
         return {
           key: section.key,
           title: section.title.trim() || undefined,
           instructionHeading: section.instructionHeading.trim() || undefined,
-          instructions: parseLines(section.instructions),
+          // MANUFACTURING prints the template-level manufacturing instruction
+          // (single source of truth) — see manufacturingSection() in the PDF renderer.
+          instructions: section.key === 'MANUFACTURING' ? [] : parseLines(section.instructions),
           tableHeading: section.tableHeading.trim() || undefined,
           columns: fields.map((field) => field.label),
           fields,
@@ -543,6 +594,11 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
               .filter(([, value]) => value),
           ),
           enabled: section.enabled,
+          instructionHeadingEnabled: section.instructionHeadingEnabled,
+          instructionsEnabled: section.instructionsEnabled,
+          tableEnabled: section.tableEnabled,
+          image: section.image || undefined,
+          imageCaption: section.imageCaption.trim() || undefined,
         };
       }),
     };
@@ -628,6 +684,81 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
     }));
   }
 
+  /** Replaces the `roles` or `users` list of one column with the result of `update`. */
+  function updateFieldList(
+    sectionIndex: number,
+    fieldIndex: number,
+    key: 'roles' | 'users',
+    update: (list: string[]) => string[],
+  ) {
+    setForm((prev) => ({
+      ...prev,
+      sections: prev.sections.map((row, i) =>
+        i === sectionIndex
+          ? {
+              ...row,
+              fields: row.fields.map((field, j) => {
+                if (j !== fieldIndex) return field;
+                const next = { ...field };
+                next[key] = update(field[key]);
+                return next;
+              }),
+            }
+          : row,
+      ),
+    }));
+  }
+
+  function toggleFieldRole(sectionIndex: number, fieldIndex: number, role: Role) {
+    updateFieldList(sectionIndex, fieldIndex, 'roles', (roles) =>
+      roles.includes(role) ? roles.filter((r) => r !== role) : [...roles, role],
+    );
+  }
+
+  /** Read a PNG/JPEG for one section and store it as a base64 data URL. */
+  function pickSectionImage(sectionIndex: number, file: File | undefined) {
+    const key = form.sections[sectionIndex]?.key;
+    if (!file || !key) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      if (!/^data:image\/(png|jpeg);base64,/.test(dataUrl)) {
+        setImageStatus((prev) => ({
+          ...prev,
+          [key]: { name: file.name, error: 'Only PNG or JPEG images are supported.' },
+        }));
+        return;
+      }
+      if (dataUrl.length > MAX_IMAGE_CHARS) {
+        setImageStatus((prev) => ({
+          ...prev,
+          [key]: { name: file.name, error: 'Image too large — use a PNG/JPEG under ~2.5 MB' },
+        }));
+        return;
+      }
+      setImageStatus((prev) => ({ ...prev, [key]: { name: file.name } }));
+      setForm((prev) => ({
+        ...prev,
+        sections: prev.sections.map((row) =>
+          row.key === key ? { ...row, image: dataUrl } : row,
+        ),
+      }));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function removeSectionImage(sectionIndex: number) {
+    const key = form.sections[sectionIndex]?.key;
+    setSection(sectionIndex, { image: '' });
+    if (key) {
+      setImageStatus((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
   function setLabel(sectionIndex: number, key: string, value: string) {
     setForm((prev) => ({
       ...prev,
@@ -646,7 +777,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
               ...row,
               fields: [
                 ...row.fields,
-                { key: `col${row.fields.length + 1}_${Date.now()}`, label: 'New column', type: 'text', options: '', roles: '' },
+                { key: `col${row.fields.length + 1}_${Date.now()}`, label: 'New column', type: 'text', options: '', roles: [], users: [] },
               ],
             }
           : row,
@@ -679,11 +810,16 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
           instructions: '',
           tableHeading: '',
           fields: [
-            { key: 'col1', label: 'Sr. No.', type: 'text', options: '', roles: '' },
-            { key: 'col2', label: 'Details', type: 'textarea', options: '', roles: '' },
+            { key: 'col1', label: 'Sr. No.', type: 'text', options: '', roles: [], users: [] },
+            { key: 'col2', label: 'Details', type: 'textarea', options: '', roles: [], users: [] },
           ],
           labels: {},
           enabled: true,
+          instructionHeadingEnabled: true,
+          instructionsEnabled: true,
+          tableEnabled: true,
+          image: '',
+          imageCaption: '',
         },
       ],
     }));
@@ -841,6 +977,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                   const def = sectionDef(row.key);
                   const expanded = Boolean(openSections[row.key]);
                   const instructionCount = parseLines(row.instructions).length;
+                  const imgStatus = imageStatus[row.key];
                   return (
                     <div
                       key={row.key}
@@ -970,6 +1107,102 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
 
                       {expanded && (
                         <div className="mt-3 space-y-3 border-t border-line/70 pt-3 sm:pl-7">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                              Print
+                            </p>
+                            <label className="flex items-center gap-1.5 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={row.instructionHeadingEnabled}
+                                onChange={(e) =>
+                                  setSection(index, {
+                                    instructionHeadingEnabled: e.target.checked,
+                                  })
+                                }
+                                aria-label={`Print instruction heading for ${sectionLabel(row.key)}`}
+                              />
+                              Instruction heading
+                            </label>
+                            <label className="flex items-center gap-1.5 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={row.instructionsEnabled}
+                                onChange={(e) =>
+                                  setSection(index, { instructionsEnabled: e.target.checked })
+                                }
+                                aria-label={`Print instructions for ${sectionLabel(row.key)}`}
+                              />
+                              Instructions
+                            </label>
+                            <label className="flex items-center gap-1.5 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={row.tableEnabled}
+                                onChange={(e) => setSection(index, { tableEnabled: e.target.checked })}
+                                aria-label={`Print table for ${sectionLabel(row.key)}`}
+                              />
+                              Table
+                            </label>
+                          </div>
+
+                          <div className="rounded-md border border-line/70 bg-brand-50/30 px-3 py-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                              Section image
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap items-start gap-3">
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-line bg-white px-2 py-1.5 text-xs font-medium hover:bg-brand-50">
+                                <Plus size={12} />
+                                {row.image ? 'Replace image' : 'Choose image'}
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg"
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    pickSectionImage(index, file);
+                                  }}
+                                />
+                              </label>
+                              {row.image && (
+                                <div className="flex items-start gap-2">
+                                  <img
+                                    src={row.image}
+                                    alt={row.imageCaption || 'Section'}
+                                    className="h-16 w-auto max-w-[10rem] rounded border border-line bg-white object-contain"
+                                  />
+                                  <div className="min-w-0 space-y-1">
+                                    <p className="max-w-[14rem] truncate text-[11px] text-muted">
+                                      {imgStatus?.name || row.imageCaption || 'Section image'}
+                                    </p>
+                                    <input
+                                      value={row.imageCaption}
+                                      onChange={(e) =>
+                                        setSection(index, { imageCaption: e.target.value })
+                                      }
+                                      maxLength={160}
+                                      placeholder="Image caption (optional)"
+                                      className={smallInput}
+                                      aria-label={`Image caption for ${sectionLabel(row.key)}`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => removeSectionImage(index)}
+                                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-danger hover:bg-red-50"
+                                      aria-label={`Remove image for ${sectionLabel(row.key)}`}
+                                    >
+                                      <Trash2 size={12} /> Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                            {imgStatus?.error && (
+                              <p className="mt-1.5 text-[11px] text-danger">{imgStatus.error}</p>
+                            )}
+                          </div>
+
                           <label className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
                             Instruction heading
                             <input
@@ -981,19 +1214,30 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                               className={smallInput}
                             />
                           </label>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
-                            Instructions (one per line)
-                            <textarea
-                              value={row.instructions}
-                              onChange={(e) => setSection(index, { instructions: e.target.value })}
-                              rows={4}
-                              placeholder="One instruction per line…"
-                              className="mt-1 w-full rounded-md border border-line px-2.5 py-1.5 font-mono text-xs outline-none ring-brand-800 focus:ring-2"
-                            />
-                          </label>
-                          <p className="text-[11px] text-muted">
-                            {instructionHint(row.key, row.custom)}
-                          </p>
+                          {row.key === 'MANUFACTURING' ? (
+                            <p className="text-[11px] text-muted">
+                              Manufacturing instructions are edited in the “Manufacturing
+                              (product-specific)” field below — this section prints them.
+                            </p>
+                          ) : (
+                            <>
+                              <label className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                Instructions (one per line)
+                                <textarea
+                                  value={row.instructions}
+                                  onChange={(e) =>
+                                    setSection(index, { instructions: e.target.value })
+                                  }
+                                  rows={4}
+                                  placeholder="One instruction per line…"
+                                  className="mt-1 w-full rounded-md border border-line px-2.5 py-1.5 font-mono text-xs outline-none ring-brand-800 focus:ring-2"
+                                />
+                              </label>
+                              <p className="text-[11px] text-muted">
+                                {instructionHint(row.key, row.custom)}
+                              </p>
+                            </>
+                          )}
 
                           <details className="rounded-md border border-line/80 bg-brand-50/30 px-3 py-2">
                             <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-semibold text-brand-900">
@@ -1031,6 +1275,11 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                                     </button>
                                   )}
                                 </div>
+                                {usersQuery.isError && (
+                                  <p className="text-[11px] text-danger">
+                                    Could not load the user list — the Users dropdown is empty.
+                                  </p>
+                                )}
                                 {row.fields.length === 0 && (
                                   <p className="text-xs text-muted">
                                     This section has no table. Add a column to create one.
@@ -1039,65 +1288,162 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                                 {row.fields.map((field, fieldIndex) => (
                                   <div
                                     key={`${row.key}-${fieldIndex}`}
-                                    className="grid gap-1.5 sm:grid-cols-[1.2fr_0.9fr_1fr_1fr_auto]"
+                                    className="rounded-md border border-line/70 bg-brand-50/20 p-2"
                                   >
-                                    <input
-                                      value={field.label}
-                                      onChange={(e) =>
-                                        setFieldRow(index, fieldIndex, { label: e.target.value })
-                                      }
-                                      placeholder="Column name"
-                                      className={smallInput}
-                                      aria-label={`Column ${fieldIndex + 1} name`}
-                                    />
-                                    <select
-                                      value={field.type}
-                                      onChange={(e) =>
-                                        setFieldRow(index, fieldIndex, {
-                                          type: e.target.value as FieldType,
-                                        })
-                                      }
-                                      className={smallInput}
-                                      aria-label={`Column ${fieldIndex + 1} data type`}
-                                    >
-                                      {FIELD_TYPES.map((type) => (
-                                        <option key={type.value} value={type.value}>
-                                          {type.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <input
-                                      value={field.options}
-                                      onChange={(e) =>
-                                        setFieldRow(index, fieldIndex, { options: e.target.value })
-                                      }
-                                      placeholder={
-                                        field.type === 'select' || field.type === 'radio'
-                                          ? 'Options, comma separated'
-                                          : 'Options (n/a)'
-                                      }
-                                      disabled={field.type !== 'select' && field.type !== 'radio'}
-                                      className={`${smallInput} disabled:bg-brand-50/50 disabled:text-muted`}
-                                      aria-label={`Column ${fieldIndex + 1} options`}
-                                    />
-                                    <input
-                                      value={field.roles}
-                                      onChange={(e) =>
-                                        setFieldRow(index, fieldIndex, { roles: e.target.value })
-                                      }
-                                      placeholder="Roles (comma separated)"
-                                      className={smallInput}
-                                      aria-label={`Column ${fieldIndex + 1} authorized roles`}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => removeColumn(index, fieldIndex)}
-                                      disabled={!row.custom && row.fields.length <= 1}
-                                      className="rounded border border-line px-2 py-1 text-danger hover:bg-red-50 disabled:opacity-30"
-                                      aria-label={`Remove column ${fieldIndex + 1}`}
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
+                                    <div className="grid gap-1.5 sm:grid-cols-[1.2fr_0.9fr_auto]">
+                                      <input
+                                        value={field.label}
+                                        onChange={(e) =>
+                                          setFieldRow(index, fieldIndex, { label: e.target.value })
+                                        }
+                                        placeholder="Column name"
+                                        className={smallInput}
+                                        aria-label={`Column ${fieldIndex + 1} name`}
+                                      />
+                                      <select
+                                        value={field.type}
+                                        onChange={(e) =>
+                                          setFieldRow(index, fieldIndex, {
+                                            type: e.target.value as FieldType,
+                                          })
+                                        }
+                                        className={smallInput}
+                                        aria-label={`Column ${fieldIndex + 1} data type`}
+                                      >
+                                        {FIELD_TYPES.map((type) => (
+                                          <option key={type.value} value={type.value}>
+                                            {type.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeColumn(index, fieldIndex)}
+                                        disabled={!row.custom && row.fields.length <= 1}
+                                        className="rounded border border-line px-2 py-1 text-danger hover:bg-red-50 disabled:opacity-30"
+                                        aria-label={`Remove column ${fieldIndex + 1}`}
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+
+                                    <label className="mt-2 block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                      Known values (one per line) — choices for dropdowns,
+                                      suggestions otherwise
+                                      <textarea
+                                        value={field.options}
+                                        onChange={(e) =>
+                                          setFieldRow(index, fieldIndex, {
+                                            options: e.target.value,
+                                          })
+                                        }
+                                        rows={2}
+                                        placeholder="e.g. PASS / FAIL / NA"
+                                        className="mt-1 w-full rounded-md border border-line px-2 py-1.5 font-mono text-xs outline-none ring-brand-800 focus:ring-2"
+                                        aria-label={`Column ${fieldIndex + 1} known values`}
+                                      />
+                                    </label>
+
+                                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                      <div>
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                          Roles allowed to edit
+                                        </p>
+                                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                                          {FIELD_ROLES.map((role) => (
+                                            <label
+                                              key={role}
+                                              className="flex items-center gap-1 text-xs"
+                                            >
+                                              <input
+                                                type="checkbox"
+                                                checked={field.roles.includes(role)}
+                                                onChange={() =>
+                                                  toggleFieldRole(index, fieldIndex, role)
+                                                }
+                                                aria-label={`Column ${fieldIndex + 1} role ${role}`}
+                                              />
+                                              {role}
+                                            </label>
+                                          ))}
+                                        </div>
+                                      </div>
+
+                                      <div>
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                          Users allowed to edit
+                                        </p>
+                                        <select
+                                          value=""
+                                          onChange={(e) => {
+                                            const userId = e.target.value;
+                                            if (!userId) return;
+                                            updateFieldList(index, fieldIndex, 'users', (users) =>
+                                              users.includes(userId)
+                                                ? users
+                                                : [...users, userId],
+                                            );
+                                          }}
+                                          className="mt-1 w-full rounded-md border border-line px-2 py-1.5 text-xs outline-none ring-brand-800 focus:ring-2"
+                                          aria-label={`Column ${fieldIndex + 1} authorized users`}
+                                        >
+                                          <option value="" disabled>
+                                            {usersQuery.isPending
+                                              ? 'Loading users…'
+                                              : 'Add user…'}
+                                          </option>
+                                          {userOptions
+                                            .filter((user) => !field.users.includes(user.id))
+                                            .map((user) => (
+                                              <option key={user.id} value={user.id}>
+                                                {user.name} ({user.role})
+                                              </option>
+                                            ))}
+                                        </select>
+                                        {field.users.length > 0 && (
+                                          <div className="mt-1.5 flex flex-wrap gap-1">
+                                            {field.users.map((userId) => {
+                                              const user = userOptions.find(
+                                                (u) => u.id === userId,
+                                              );
+                                              return (
+                                                <span
+                                                  key={userId}
+                                                  className="inline-flex max-w-full items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] text-brand-900"
+                                                >
+                                                  <span className="truncate">
+                                                    {user
+                                                      ? `${user.name} (${user.role})`
+                                                      : userId}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateFieldList(
+                                                        index,
+                                                        fieldIndex,
+                                                        'users',
+                                                        (users) =>
+                                                          users.filter((id) => id !== userId),
+                                                      )
+                                                    }
+                                                    className="text-muted hover:text-danger"
+                                                    aria-label={`Remove ${user?.name ?? 'user'} from column ${fieldIndex + 1}`}
+                                                  >
+                                                    <X size={10} />
+                                                  </button>
+                                                </span>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <p className="mt-1.5 text-[11px] text-muted">
+                                      Only these users/roles can enter this field; others see it
+                                      read-only.
+                                    </p>
                                   </div>
                                 ))}
                                 {!row.custom && row.fields.length > 0 && (

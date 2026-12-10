@@ -1,41 +1,17 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
 import type { ApiResponse, BatchDetail, Product } from '../../types';
-
-/** Parse yyyy-mm-dd as a local calendar date (avoids UTC off-by-one). */
-function parseDate(value: string): Date | null {
-  if (!value) return null;
-  const [y, m, d] = value.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  return new Date(y, m - 1, d);
-}
-
-function toInputDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-/** Expiry = sterility date + shelf life years - 1 day. */
-function expiryFor(sterilityDate: string, years: number): string {
-  const start = parseDate(sterilityDate);
-  if (!start || !years) return '';
-  const expiry = new Date(start);
-  expiry.setFullYear(expiry.getFullYear() + years);
-  expiry.setDate(expiry.getDate() - 1);
-  return toInputDate(expiry);
-}
 
 export function CreateBatchPage() {
   const navigate = useNavigate();
   const [productId, setProductId] = useState('');
   const [batchSize, setBatchSize] = useState(10000);
-  const [sterilityDate, setSterilityDate] = useState(new Date().toISOString().slice(0, 10));
-  const [expiryYears, setExpiryYears] = useState(5);
   const [batchNo, setBatchNo] = useState('');
+  const [manufacturingDate, setManufacturingDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
   const [error, setError] = useState('');
 
   const products = useQuery({
@@ -59,22 +35,18 @@ export function CreateBatchPage() {
   useEffect(() => {
     if (!selected) return;
     if (selected.defaultBatchSize) setBatchSize(selected.defaultBatchSize);
-    setExpiryYears(Math.max(1, Math.round((selected.shelfLifeMonths || 60) / 12)));
   }, [selected?._id]);
 
-  const expiryDate = useMemo(
-    () => expiryFor(sterilityDate, expiryYears),
-    [sterilityDate, expiryYears],
-  );
+  const shelfLifeMonths = selected?.shelfLifeMonths || 60;
+  const shelfYears =
+    shelfLifeMonths % 12 === 0 ? String(shelfLifeMonths / 12) : (shelfLifeMonths / 12).toFixed(1);
 
   const create = useMutation({
     mutationFn: async () => {
       const { data } = await api.post<ApiResponse<BatchDetail>>('/batches', {
         productId,
         batchSize: Number(batchSize),
-        manufacturingDate: sterilityDate,
-        expiryDate: expiryDate || undefined,
-        expiryYears,
+        manufacturingDate,
         batchNo: batchNo.trim() || undefined,
       });
       return data.data;
@@ -155,53 +127,33 @@ export function CreateBatchPage() {
           </label>
         </div>
 
-        <label className="block text-sm font-medium">
-          Batch Size
-          <input
-            type="number"
-            min={1}
-            value={batchSize}
-            onChange={(e) => setBatchSize(Number(e.target.value))}
-            className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-            required
-          />
-        </label>
-
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm font-medium">
-            Sterility Date
-            <input
-              type="date"
-              value={sterilityDate}
-              onChange={(e) => setSterilityDate(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-              required
-            />
-          </label>
-          <label className="block text-sm font-medium">
-            Expiry duration (years)
+            Batch Size
             <input
               type="number"
               min={1}
-              value={expiryYears}
-              onChange={(e) => setExpiryYears(Number(e.target.value))}
+              value={batchSize}
+              onChange={(e) => setBatchSize(Number(e.target.value))}
               className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               required
             />
           </label>
           <label className="block text-sm font-medium">
-            Expiry Date
+            Manufacturing Date
             <input
               type="date"
-              value={expiryDate}
-              readOnly
-              className="mt-1.5 w-full rounded-md border border-line bg-brand-50/50 px-3 py-2 text-muted"
+              value={manufacturingDate}
+              onChange={(e) => setManufacturingDate(e.target.value)}
+              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              required
             />
           </label>
         </div>
+
         <p className="text-xs text-muted">
-          Expiry is calculated as one day before the sterility date plus the shelf life
-          ({expiryYears} years).
+          {selected ? `Shelf life: ${shelfYears} years (from product) · ` : ''}
+          Sterility date and expiry date are stamped automatically when sterilization starts.
         </p>
 
         {error && <p className="text-sm text-danger">{error}</p>}

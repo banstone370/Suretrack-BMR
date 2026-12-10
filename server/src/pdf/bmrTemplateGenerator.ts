@@ -41,6 +41,13 @@ interface SectionCfg {
     required?: boolean;
   }>;
   labels?: Record<string, string>;
+  /** Per-section print choices (absent = print everything). */
+  instructionHeadingEnabled?: boolean;
+  instructionsEnabled?: boolean;
+  tableEnabled?: boolean;
+  /** PNG/JPEG data URL printed under the section heading. */
+  image?: string;
+  imageCaption?: string;
 }
 
 /** Standard print order, matching the approved BMR master. */
@@ -148,6 +155,15 @@ function sectionConfig(snap: Snap, key: string): SectionCfg | null {
         }))
       : undefined,
     labels,
+    instructionHeadingEnabled:
+      found.instructionHeadingEnabled === undefined
+        ? undefined
+        : found.instructionHeadingEnabled !== false,
+    instructionsEnabled:
+      found.instructionsEnabled === undefined ? undefined : found.instructionsEnabled !== false,
+    tableEnabled: found.tableEnabled === undefined ? undefined : found.tableEnabled !== false,
+    image: found.image == null ? undefined : String(found.image),
+    imageCaption: found.imageCaption == null ? undefined : String(found.imageCaption),
   };
 }
 
@@ -239,17 +255,102 @@ function ensureSpace(doc: PDFKit.PDFDocument, needed: number) {
   if (doc.y + needed > bottomLimit()) newPage(doc);
 }
 
-function sectionTitle(doc: PDFKit.PDFDocument, text: string, size = 10) {
-  if (!text) return;
-  ensureSpace(doc, 56);
-  doc.moveDown(0.4);
-  timesBold(doc, size);
-  doc.text(text, M.left, doc.y, { width: CONTENT_W, align: 'center', underline: true });
+/** Section currently being rendered: drives the per-section print choices. */
+let currentCfg: SectionCfg | null = null;
+let sectionImageDone = false;
+
+/** Intrinsic pixel size of a PNG or JPEG buffer (null when unsupported). */
+function imageSize(buf: Buffer): { w: number; h: number } | null {
+  if (buf.length > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  }
+  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) {
+        i += 1;
+        continue;
+      }
+      const marker = buf[i + 1];
+      if (marker === 0xff) {
+        i += 1;
+        continue;
+      }
+      // Standalone markers carry no length field.
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        i += 2;
+        continue;
+      }
+      const len = buf.readUInt16BE(i + 2);
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc
+      ) {
+        return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+/** Print the optional section image (PNG/JPEG data URL) under the heading. */
+function sectionImage(doc: PDFKit.PDFDocument, cfg: SectionCfg) {
+  const dataUrl = typeof cfg.image === 'string' ? cfg.image : '';
+  if (!dataUrl.startsWith('data:image/')) return;
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return;
+  let buf: Buffer;
+  let size: { w: number; h: number } | null;
+  try {
+    buf = Buffer.from(dataUrl.slice(comma + 1), 'base64');
+    size = imageSize(buf);
+  } catch {
+    return;
+  }
+  if (!size || size.w <= 0 || size.h <= 0) return;
+  const scale = Math.min(CONTENT_W / size.w, 260 / size.h, 1);
+  const w = Math.round(size.w * scale);
+  const h = Math.round(size.h * scale);
+  ensureSpace(doc, h + 34);
+  const y = doc.y + 4;
+  try {
+    doc.image(buf, M.left + (CONTENT_W - w) / 2, y, { width: w, height: h });
+  } catch {
+    return;
+  }
   doc.x = M.left;
+  doc.y = y + h + 3;
+  if (cfg.imageCaption) {
+    times(doc, 7);
+    doc.text(cfg.imageCaption, M.left, doc.y, { width: CONTENT_W, align: 'center' });
+    doc.x = M.left;
+    doc.moveDown(0.2);
+  }
+  doc.y += 4;
+}
+
+function sectionTitle(doc: PDFKit.PDFDocument, text: string, size = 10) {
+  if (text) {
+    ensureSpace(doc, 56);
+    doc.moveDown(0.4);
+    timesBold(doc, size);
+    doc.text(text, M.left, doc.y, { width: CONTENT_W, align: 'center', underline: true });
+    doc.x = M.left;
+  }
+  // The section image prints once, right under the section's first heading.
+  if (currentCfg && !sectionImageDone) {
+    sectionImageDone = true;
+    sectionImage(doc, currentCfg);
+  }
 }
 
 /** The smaller underlined heading used for "RECORD FOR ..." sub-blocks. */
 function subHeading(doc: PDFKit.PDFDocument, text: string) {
+  if (currentCfg?.tableEnabled === false) return;
   if (!text) return;
   ensureSpace(doc, 46);
   doc.moveDown(0.25);
@@ -260,19 +361,24 @@ function subHeading(doc: PDFKit.PDFDocument, text: string) {
 }
 
 function instructionBlock(doc: PDFKit.PDFDocument, heading: string, lines: string[]) {
-  if (heading) {
+  const showHeading = currentCfg?.instructionHeadingEnabled !== false;
+  const showLines = currentCfg?.instructionsEnabled !== false;
+  if (!showHeading && !showLines) return;
+  if (heading && showHeading) {
     ensureSpace(doc, 42);
     timesBold(doc, 8.2);
     doc.text(heading, M.left, doc.y, { width: CONTENT_W, align: 'center', underline: true });
     doc.x = M.left;
     doc.moveDown(0.25);
   }
-  times(doc, 8);
-  for (const instruction of lines) {
-    ensureSpace(doc, 22);
-    doc.text(instruction, M.left + 24, doc.y, { width: CONTENT_W - 48 });
-    doc.x = M.left;
-    doc.moveDown(0.12);
+  if (showLines) {
+    times(doc, 8);
+    for (const instruction of lines) {
+      ensureSpace(doc, 22);
+      doc.text(instruction, M.left + 24, doc.y, { width: CONTENT_W - 48 });
+      doc.x = M.left;
+      doc.moveDown(0.12);
+    }
   }
   doc.moveDown(0.3);
 }
@@ -283,6 +389,7 @@ function clearanceLine(
   cfg: SectionCfg,
   verifiedBy?: unknown,
 ) {
+  if (cfg.tableEnabled === false) return;
   ensureSpace(doc, 30);
   const checked = labelOf(cfg, snap, 'checkedBy', 'Checked by');
   const verified = labelOf(cfg, snap, 'verifiedBy', 'Verified by');
@@ -321,6 +428,7 @@ function table(
   rows: string[][],
   opts: { headerH?: number; minRowH?: number; cellSize?: number; headerSize?: number } = {},
 ) {
+  if (currentCfg?.tableEnabled === false) return;
   const minRowH = opts.minRowH ?? 24;
   const cellSize = opts.cellSize ?? 7.4;
   const headerSize = opts.headerSize ?? 7.2;
@@ -410,6 +518,7 @@ function fieldRow(doc: PDFKit.PDFDocument, pairs: Array<{ label: string; value: 
 
 /** "Label: ______" with the value underlined, used for the totals lines. */
 function fillLine(doc: PDFKit.PDFDocument, label: string, value: string) {
+  if (currentCfg?.tableEnabled === false) return;
   ensureSpace(doc, 18);
   const y = doc.y;
   const x = M.left + 24;
@@ -612,7 +721,9 @@ function manufacturingSection(
   instructionBlock(
     doc,
     headingText(cfg.instructionHeading, 'GENERAL INSTRUCTION FOR MANUFACTURING PROCESS'),
-    cfg.instructions ?? defaultInstructions,
+    // Empty = "no section-level instructions" -> use the template-level
+    // manufacturing instruction (the section's own editor was removed).
+    cfg.instructions?.length ? cfg.instructions : defaultInstructions,
   );
   subHeading(
     doc,
@@ -1198,9 +1309,12 @@ function labelOfProductSection(doc: PDFKit.PDFDocument, snap: Snap, cfg: Section
   if (cfg.instructions?.length) {
     instructionBlock(doc, headingText(cfg.instructionHeading, 'GENERAL INSTRUCTIONS'), cfg.instructions);
   }
-  // The master leaves the rest of the page blank so the printed label can be affixed.
-  ensureSpace(doc, 420);
-  doc.y += 380;
+  // The master leaves the rest of the page blank so the printed label can be
+  // affixed — unless a label image was uploaded for this section.
+  if (!cfg.image) {
+    ensureSpace(doc, 420);
+    doc.y += 380;
+  }
 }
 
 function finishedGoodsSection(
@@ -1413,14 +1527,13 @@ function productBlock(doc: PDFKit.PDFDocument, batch: IBatch) {
   line(doc, x + w / 2, y + 60, x + w / 2, y + h);
 
   timesBold(doc, 9);
-  doc.text(
-    `PRODUCT NAME: ${str(batch.productName)}${
-      (batch as unknown as { size?: string }).size ? `  (${(batch as unknown as { size?: string }).size})` : ''
-    }`,
-    x + 6,
-    y + 6,
-    { width: w - 12 },
-  );
+  // Size/spec is already appended to productName at batch creation; only add it
+  // here for older batches that stored the bare product name.
+  const size = str((batch as unknown as { size?: string }).size);
+  const name = str(batch.productName);
+  const productName =
+    size && !name.toUpperCase().includes(size.toUpperCase()) ? `${name}  (${size})` : name;
+  doc.text(`PRODUCT NAME: ${productName}`, x + 6, y + 6, { width: w - 12 });
   doc.text('CATALOGUE NO. :', x + 6, y + 32, { width: 110 });
   times(doc, 9);
   t(doc, str(batch.catalogueNo), x + 110, y + 32, 130);
@@ -1474,10 +1587,14 @@ async function renderPass(
   if (chrome) drawChrome(doc, batch, snap, 1, totalPages);
 
   productBlock(doc, batch);
+  currentCfg = null;
+  sectionImageDone = false;
 
   for (const key of sectionOrder(snap)) {
     if (!sectionEnabled(snap, key)) continue;
     const cfg = sectionConfig(snap, key) ?? {};
+    currentCfg = cfg;
+    sectionImageDone = false;
     switch (key) {
       case 'RAW_MATERIAL_QC':
         rmQcSection(doc, snap, stages, cfg);
@@ -1545,6 +1662,8 @@ async function renderPass(
         break;
     }
   }
+  currentCfg = null;
+  sectionImageDone = false;
 
   doc.end();
   const count = ctx.pageNo;

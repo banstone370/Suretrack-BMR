@@ -333,7 +333,9 @@ export function BatchDetailPage() {
             </div>
             <div>
               <dt className="text-xs text-muted">Sterility Date</dt>
-              <dd className="mt-1 font-medium">{formatDate(b.manufacturingDate)}</dd>
+              <dd className="mt-1 font-medium">
+                {b.sterilityDate ? formatDate(b.sterilityDate) : '—'}
+              </dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Size / spec</dt>
@@ -341,7 +343,9 @@ export function BatchDetailPage() {
             </div>
             <div>
               <dt className="text-xs text-muted">Expiry</dt>
-              <dd className="mt-1 font-medium">{formatDate(b.expiryDate)}</dd>
+              <dd className="mt-1 font-medium">
+                {b.expiryDate ? formatDate(b.expiryDate) : '—'}
+              </dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Revision</dt>

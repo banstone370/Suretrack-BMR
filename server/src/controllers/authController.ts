@@ -120,6 +120,28 @@ export async function listUsers(_req: Request, res: Response, next: NextFunction
   }
 }
 
+/** Minimal active-user list for template field authorization dropdowns. */
+export async function listUserOptions(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const users = await User.find({ isActive: true })
+      .select('name email role employeeId')
+      .sort({ name: 1 });
+    res.json(
+      ok(
+        users.map((user) => ({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          employeeId: user.employeeId,
+        })),
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function createUser(req: Request, res: Response, next: NextFunction) {
   try {
     const body = req.body as {

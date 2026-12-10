@@ -10,7 +10,7 @@ export interface IFinishedGood extends Document {
   quantityReserved: number;
   quantityDispatched: number;
   receivedOn: Date;
-  expiryDate: Date;
+  expiryDate?: Date;
   storageCondition: string;
   status: 'AVAILABLE' | 'DEPLETED' | 'QUARANTINE';
   createdAt: Date;
@@ -28,7 +28,7 @@ const finishedGoodSchema = new Schema<IFinishedGood>(
     quantityReserved: { type: Number, default: 0, min: 0 },
     quantityDispatched: { type: Number, default: 0, min: 0 },
     receivedOn: { type: Date, required: true },
-    expiryDate: { type: Date, required: true },
+    expiryDate: { type: Date },
     storageCondition: { type: String, required: true },
     status: {
       type: String,

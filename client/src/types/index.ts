@@ -92,12 +92,23 @@ export interface Product {
             key: string;
             label: string;
             type: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'select' | 'radio' | 'checkbox';
+            /** Known values: choices for select/radio, suggestions otherwise. */
             options?: string[];
             required?: boolean;
+            /** Roles allowed to change this field. */
             roles?: string[];
+            /** Specific user ids allowed to change this field. */
+            users?: string[];
           }>;
           labels?: Record<string, string>;
           enabled?: boolean;
+          /** Per-section print choices (default true). */
+          instructionHeadingEnabled?: boolean;
+          instructionsEnabled?: boolean;
+          tableEnabled?: boolean;
+          /** PNG/JPEG data URL printed under the section heading. */
+          image?: string;
+          imageCaption?: string;
         }>;
       };
 }
@@ -116,10 +127,22 @@ export interface BatchListItem {
   size?: string;
   batchSize: number;
   manufacturingDate: string;
-  expiryDate: string;
+  /** Set when sterilization starts. */
+  sterilityDate?: string | null;
+  /** Set with the sterility date: sterility date + shelf life - 1 day. */
+  expiryDate?: string | null;
   status: BatchStatus;
   progressPercent: number;
   createdAt: string;
+}
+
+/** Minimal user record returned by GET /users/options (template editor). */
+export interface UserOption {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  employeeId: string;
 }
 
 export interface BatchDetail extends BatchListItem {

@@ -15,13 +15,12 @@ export const createUserSchema = z.object({
   department: z.string().optional(),
 });
 
+/** Sterility & expiry dates are stamped when sterilization starts, not at creation. */
 export const createBatchSchema = z.object({
   productId: z.string().min(1),
   batchNo: z.string().min(1).optional(),
   batchSize: z.number().int().positive(),
   manufacturingDate: z.string().or(z.date()),
-  expiryDate: z.string().or(z.date()).optional(),
-  expiryYears: z.number().positive().optional(),
 });
 
 export const updateBatchDraftSchema = z.object({
@@ -92,9 +91,13 @@ export const sectionFieldSchema = z.object({
   key: z.string().trim().min(1).max(60),
   label: z.string().trim().min(1).max(120),
   type: z.enum(['text', 'textarea', 'number', 'date', 'time', 'select', 'radio', 'checkbox']),
+  /** Known values for this column: choices for select/radio, suggestions otherwise. */
   options: z.array(z.string().trim().min(1)).max(50).optional(),
   required: z.boolean().optional(),
+  /** Roles allowed to change this field's value. */
   roles: z.array(z.string().trim().min(1)).max(20).optional(),
+  /** Specific user ids allowed to change this field's value. */
+  users: z.array(z.string().trim().min(1)).max(20).optional(),
 });
 
 export const bmrSectionSchema = z.object({
@@ -107,6 +110,27 @@ export const bmrSectionSchema = z.object({
   fields: z.array(sectionFieldSchema).max(20).optional(),
   labels: z.record(z.string().max(60), z.string().trim().max(200)).optional(),
   enabled: z.boolean().optional(),
+  /** Per-section print choices (default true when omitted). */
+  instructionHeadingEnabled: z.boolean().optional(),
+  instructionsEnabled: z.boolean().optional(),
+  tableEnabled: z.boolean().optional(),
+  /** Optional section image (PNG/JPEG data URL) printed under the heading. */
+  image: z
+    .string()
+    .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/, 'Image must be a PNG or JPEG data URL')
+    .max(4_000_000)
+    .optional(),
+  imageCaption: z.string().trim().max(160).optional(),
+});
+
+export const updateProductSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  catalogueNo: z.string().trim().min(1).optional(),
+  size: z.string().trim().max(80).optional(),
+  description: z.string().trim().optional(),
+  defaultBatchSize: z.number().int().positive().optional(),
+  shelfLifeMonths: z.number().int().positive().optional(),
+  isActive: z.boolean().optional(),
 });
 
 export const updateProductTemplateSchema = z.object({

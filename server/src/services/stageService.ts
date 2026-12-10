@@ -4,6 +4,7 @@ import { writeAudit } from '../audit/auditLogger.js';
 import { Batch, IBatch } from '../models/Batch.js';
 import { EtoCartridge } from '../models/EtoCartridge.js';
 import { FinishedGood } from '../models/FinishedGood.js';
+import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import {
   BatchStatus,
@@ -15,6 +16,7 @@ import {
 import { AuthUser } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { verifyPassword } from '../utils/authTokens.js';
+import { addMonths } from '../utils/batchNo.js';
 import { hasPermission } from '../workflow/permissions.js';
 import {
   getStageDef,
@@ -495,6 +497,28 @@ export async function getStage(batchId: string, slug: string) {
   };
 }
 
+/** yyyy-mm-dd parsed as a local calendar date (avoids UTC off-by-one). */
+function localDate(value: string): Date | null {
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d);
+}
+
+/**
+ * Sterility date = the sterilization start date; expiry = sterility date +
+ * product shelf life - 1 day. Both are stamped the moment the cycle starts
+ * (and re-stamped if the start date is corrected) instead of at batch creation.
+ */
+async function stampSterilityDates(batch: IBatch, startDate: string) {
+  const date = localDate(startDate.slice(0, 10));
+  if (!date) return;
+  const product = await Product.findById(batch.productId).select('shelfLifeMonths');
+  const expiry = addMonths(date, product?.shelfLifeMonths || 60);
+  expiry.setDate(expiry.getDate() - 1);
+  batch.sterilityDate = date;
+  batch.expiryDate = expiry;
+}
+
 export async function saveStage(params: {
   batchId: string;
   slug: string;
@@ -547,6 +571,7 @@ export async function saveStage(params: {
       hours,
     );
     nextData.cycleStatus = ProcessStatus.IN_PROGRESS;
+    await stampSterilityDates(batch, String(nextData.startDate));
   }
   if (def.slug === 'manufacturing' && !nextData.status) {
     nextData.status = ProcessStatus.IN_PROGRESS;
@@ -641,6 +666,7 @@ export async function submitStage(params: {
         String(nextData.startTime),
         hours,
       );
+      await stampSterilityDates(batch, String(nextData.startDate));
     }
   }
 
