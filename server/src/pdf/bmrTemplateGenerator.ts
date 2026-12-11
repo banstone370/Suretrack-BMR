@@ -29,6 +29,8 @@ type Stage = Record<string, any>;
 
 interface SectionCfg {
   title?: string;
+  /** Extra centred headings printed under the section title. */
+  headings?: string[];
   instructionHeading?: string;
   instructions?: string[];
   tableHeading?: string;
@@ -45,9 +47,8 @@ interface SectionCfg {
   instructionHeadingEnabled?: boolean;
   instructionsEnabled?: boolean;
   tableEnabled?: boolean;
-  /** PNG/JPEG data URL printed under the section heading. */
-  image?: string;
-  imageCaption?: string;
+  /** 'table' = rows of columns; 'keyValue' = name/value field list. */
+  layout?: 'table' | 'keyValue';
 }
 
 /** Standard print order, matching the approved BMR master. */
@@ -138,6 +139,9 @@ function sectionConfig(snap: Snap, key: string): SectionCfg | null {
 
   return {
     title: found.title == null ? undefined : String(found.title).trim(),
+    headings: Array.isArray(found.headings)
+      ? (found.headings as unknown[]).map((h) => String(h ?? '').trim()).filter(Boolean)
+      : undefined,
     instructionHeading:
       found.instructionHeading == null ? undefined : String(found.instructionHeading).trim(),
     instructions: instructions.length ? instructions : undefined,
@@ -162,8 +166,7 @@ function sectionConfig(snap: Snap, key: string): SectionCfg | null {
     instructionsEnabled:
       found.instructionsEnabled === undefined ? undefined : found.instructionsEnabled !== false,
     tableEnabled: found.tableEnabled === undefined ? undefined : found.tableEnabled !== false,
-    image: found.image == null ? undefined : String(found.image),
-    imageCaption: found.imageCaption == null ? undefined : String(found.imageCaption),
+    layout: found.layout === 'keyValue' ? 'keyValue' : 'table',
   };
 }
 
@@ -257,7 +260,6 @@ function ensureSpace(doc: PDFKit.PDFDocument, needed: number) {
 
 /** Section currently being rendered: drives the per-section print choices. */
 let currentCfg: SectionCfg | null = null;
-let sectionImageDone = false;
 
 /** Intrinsic pixel size of a PNG or JPEG buffer (null when unsupported). */
 function imageSize(buf: Buffer): { w: number; h: number } | null {
@@ -297,40 +299,34 @@ function imageSize(buf: Buffer): { w: number; h: number } | null {
   return null;
 }
 
-/** Print the optional section image (PNG/JPEG data URL) under the heading. */
-function sectionImage(doc: PDFKit.PDFDocument, cfg: SectionCfg) {
-  const dataUrl = typeof cfg.image === 'string' ? cfg.image : '';
-  if (!dataUrl.startsWith('data:image/')) return;
+/** Print a PNG/JPEG data URL centred on the page; returns the drawn height. */
+function drawDataImage(doc: PDFKit.PDFDocument, dataUrl: string, maxHeight = 260): number {
+  if (!dataUrl.startsWith('data:image/')) return 0;
   const comma = dataUrl.indexOf(',');
-  if (comma < 0) return;
+  if (comma < 0) return 0;
   let buf: Buffer;
   let size: { w: number; h: number } | null;
   try {
     buf = Buffer.from(dataUrl.slice(comma + 1), 'base64');
     size = imageSize(buf);
   } catch {
-    return;
+    return 0;
   }
-  if (!size || size.w <= 0 || size.h <= 0) return;
-  const scale = Math.min(CONTENT_W / size.w, 260 / size.h, 1);
+  if (!size || size.w <= 0 || size.h <= 0) return 0;
+  const scale = Math.min(CONTENT_W / size.w, maxHeight / size.h, 1);
   const w = Math.round(size.w * scale);
   const h = Math.round(size.h * scale);
-  ensureSpace(doc, h + 34);
+  ensureSpace(doc, h + 12);
   const y = doc.y + 4;
   try {
     doc.image(buf, M.left + (CONTENT_W - w) / 2, y, { width: w, height: h });
   } catch {
-    return;
+    return 0;
   }
   doc.x = M.left;
   doc.y = y + h + 3;
-  if (cfg.imageCaption) {
-    times(doc, 7);
-    doc.text(cfg.imageCaption, M.left, doc.y, { width: CONTENT_W, align: 'center' });
-    doc.x = M.left;
-    doc.moveDown(0.2);
-  }
   doc.y += 4;
+  return h;
 }
 
 function sectionTitle(doc: PDFKit.PDFDocument, text: string, size = 10) {
@@ -341,10 +337,14 @@ function sectionTitle(doc: PDFKit.PDFDocument, text: string, size = 10) {
     doc.text(text, M.left, doc.y, { width: CONTENT_W, align: 'center', underline: true });
     doc.x = M.left;
   }
-  // The section image prints once, right under the section's first heading.
-  if (currentCfg && !sectionImageDone) {
-    sectionImageDone = true;
-    sectionImage(doc, currentCfg);
+  // Extra headings print as centred underlined lines under the section title.
+  for (const heading of currentCfg?.headings ?? []) {
+    if (!heading) continue;
+    ensureSpace(doc, 40);
+    doc.moveDown(0.12);
+    timesBold(doc, Math.max(7.4, size - 1.2));
+    doc.text(heading, M.left, doc.y, { width: CONTENT_W, align: 'center', underline: true });
+    doc.x = M.left;
   }
 }
 
@@ -1304,14 +1304,24 @@ function controlSampleSection(
   ]);
 }
 
-function labelOfProductSection(doc: PDFKit.PDFDocument, snap: Snap, cfg: SectionCfg) {
+function labelOfProductSection(
+  doc: PDFKit.PDFDocument,
+  snap: Snap,
+  stages: Record<string, Stage>,
+  cfg: SectionCfg,
+) {
   sectionTitle(doc, headingText(cfg.title, 'LABEL OF THE PRODUCT :-'), 9.4);
   if (cfg.instructions?.length) {
     instructionBlock(doc, headingText(cfg.instructionHeading, 'GENERAL INSTRUCTIONS'), cfg.instructions);
   }
-  // The master leaves the rest of the page blank so the printed label can be
-  // affixed — unless a label image was uploaded for this section.
-  if (!cfg.image) {
+  // The label image is captured by the operator at the Labelling stage.
+  const labelling = (stages.labelling ?? {}) as Stage;
+  const labelImage =
+    typeof labelling.labelImage === 'string' ? labelling.labelImage : '';
+  const drawn = labelImage ? drawDataImage(doc, labelImage, 420) : 0;
+  if (!drawn) {
+    // The master leaves the rest of the page blank so the printed label can be
+    // affixed when no label image was uploaded.
     ensureSpace(doc, 420);
     doc.y += 380;
   }
@@ -1434,31 +1444,61 @@ function customSection(
   const custom = (stages.customSections ?? {}) as Record<string, unknown>;
   const sectionData = (custom[key] ?? {}) as Record<string, unknown>;
   const rowsIn = listOf<Record<string, unknown>>(sectionData.rows);
-  const width = CONTENT_W / fields.length;
   const format = (value: unknown, type: string): string => {
     if (value === undefined || value === null) return '';
     if (type === 'date') return dt(value as string);
     if (type === 'checkbox') return value ? 'YES' : 'NO';
     return String(value);
   };
-  const rows = rowsIn.map((row) =>
-    fields.map((field) => format(row[field.key], field.type)),
-  );
-  const targetRows = Math.max(3, rows.length + 1);
-  while (rows.length < targetRows) rows.push(fields.map(() => ''));
+  const showTable = cfg.tableEnabled !== false;
 
-  table(
-    doc,
-    fields.map((field) => ({
-      label: field.label,
-      width,
-      align:
-        field.type === 'number' || field.type === 'date' || field.type === 'time'
-          ? 'center'
-          : 'left',
-    })),
-    rows,
-  );
+  // Name/value layout: each field prints as "Label: ____" on its own line.
+  if (cfg.layout === 'keyValue') {
+    if (showTable) {
+      const values = rowsIn[0] ?? {};
+      for (const field of fields) {
+        if (!field.key) continue;
+        fillLine(doc, `${field.label}:`, format(values[field.key], field.type));
+      }
+    }
+    const signature = sectionData.signature as Record<string, unknown> | undefined;
+    if (signature) {
+      ensureSpace(doc, 24);
+      doc.moveDown(0.25);
+      times(doc, 8);
+      const statement = signature.statement ? ` — ${String(signature.statement)}` : '';
+      doc.text(`E-Signature: ${sig(signature)}${statement}`, M.left + 24, doc.y, {
+        width: CONTENT_W - 48,
+      });
+      doc.x = M.left;
+      doc.moveDown(0.3);
+    }
+    const verified = str(sectionData.verifiedBy);
+    if (verified) clearanceLine(doc, snap, cfg, verified);
+    return;
+  }
+
+  if (showTable) {
+    const width = CONTENT_W / fields.length;
+    const rows = rowsIn.map((row) =>
+      fields.map((field) => format(row[field.key], field.type)),
+    );
+    const targetRows = Math.max(3, rows.length + 1);
+    while (rows.length < targetRows) rows.push(fields.map(() => ''));
+
+    table(
+      doc,
+      fields.map((field) => ({
+        label: field.label,
+        width,
+        align:
+          field.type === 'number' || field.type === 'date' || field.type === 'time'
+            ? 'center'
+            : 'left',
+      })),
+      rows,
+    );
+  }
 
   const verified = str((sectionData as Record<string, unknown>).verifiedBy);
   if (verified) clearanceLine(doc, snap, cfg, verified);
@@ -1588,13 +1628,11 @@ async function renderPass(
 
   productBlock(doc, batch);
   currentCfg = null;
-  sectionImageDone = false;
 
   for (const key of sectionOrder(snap)) {
     if (!sectionEnabled(snap, key)) continue;
     const cfg = sectionConfig(snap, key) ?? {};
     currentCfg = cfg;
-    sectionImageDone = false;
     switch (key) {
       case 'RAW_MATERIAL_QC':
         rmQcSection(doc, snap, stages, cfg);
@@ -1649,7 +1687,7 @@ async function renderPass(
         controlSampleSection(doc, snap, stages, cfg);
         break;
       case 'LABEL_OF_PRODUCT':
-        labelOfProductSection(doc, snap, cfg);
+        labelOfProductSection(doc, snap, stages, cfg);
         break;
       case 'FINISHED_GOODS':
         finishedGoodsSection(doc, snap, stages, cfg);
@@ -1663,7 +1701,6 @@ async function renderPass(
     }
   }
   currentCfg = null;
-  sectionImageDone = false;
 
   doc.end();
   const count = ctx.pageNo;

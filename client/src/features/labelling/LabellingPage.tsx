@@ -19,6 +19,7 @@ export function LabellingPage() {
     devicesLabelled: 0,
     overrideReason: '',
     doneOn: '',
+    labelImage: '',
   });
 
   useEffect(() => {
@@ -31,6 +32,7 @@ export function LabellingPage() {
       devicesLabelled: Number(data.devicesLabelled ?? 0),
       overrideReason: String(data.overrideReason ?? ''),
       doneOn: data.doneOn ? String(data.doneOn).slice(0, 10) : '',
+      labelImage: String(data.labelImage ?? ''),
     });
   }, [stage.query.data]);
 
@@ -48,6 +50,25 @@ export function LabellingPage() {
     }
     setError('');
     return true;
+  }
+
+  /** Read the printed label photo and store it as a PNG/JPEG data URL. */
+  function pickLabelImage(file: File | undefined) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg)$/.test(file.type)) {
+      setError('Label image must be a PNG or JPEG');
+      return;
+    }
+    if (file.size > 1_800_000) {
+      setError('Label image is too large — use a PNG/JPEG under 1.8 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setError('');
+      setForm((f) => ({ ...f, labelImage: String(reader.result ?? '') }));
+    };
+    reader.readAsDataURL(file);
   }
 
   return (
@@ -140,6 +161,53 @@ export function LabellingPage() {
             />
           </label>
         )}
+
+        <div className="rounded-md border border-line/70 bg-brand-50/30 px-3 py-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+            Label image (printed under “Label of the product” in the BMR)
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-start gap-3">
+            {canEdit && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-line bg-white px-2 py-1.5 text-xs font-medium hover:bg-brand-50">
+                {form.labelImage ? 'Replace image' : 'Upload label image'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    pickLabelImage(file);
+                  }}
+                />
+              </label>
+            )}
+            {form.labelImage ? (
+              <div className="flex items-start gap-2">
+                <img
+                  src={form.labelImage}
+                  alt="Label"
+                  className="h-20 w-auto max-w-[12rem] rounded border border-line bg-white object-contain"
+                />
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, labelImage: '' }))}
+                    className="rounded border border-line px-2 py-1 text-[11px] text-danger hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted">
+                {canEdit
+                  ? 'Upload the captured label used for this batch.'
+                  : 'No label image uploaded.'}
+              </p>
+            )}
+          </div>
+        </div>
 
         {canEdit && (
           <div className="flex gap-2">

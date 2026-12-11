@@ -3,10 +3,13 @@ import { Types } from 'mongoose';
 import { Batch } from '../models/Batch.js';
 import { Product } from '../models/Product.js';
 import { ProcessTemplate } from '../models/ProcessTemplate.js';
+import { User } from '../models/User.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { BatchStatus } from '../types/enums.js';
 import { AppError, ok } from '../utils/errors.js';
 import { buildBatchNoPrefix, formatBatchNo } from '../utils/batchNo.js';
+import { verifyPassword } from '../utils/authTokens.js';
+import type { AuthUser } from '../types/express.js';
 import { streamBmrPdf } from '../pdf/bmrGenerator.js';
 import { streamTemplateBmrPdf, DEFAULT_SECTION_ORDER } from '../pdf/bmrTemplateGenerator.js';
 import {
@@ -17,7 +20,8 @@ import * as auditController from './auditController.js';
 
 const DEFAULT_SECTION_KEYS = new Set(DEFAULT_SECTION_ORDER);
 
-async function nextBatchNo(catalogueNo: string, manufacturingDate: Date): Promise<string> {  const prefix = buildBatchNoPrefix(catalogueNo, manufacturingDate);
+async function nextBatchNo(catalogueNo: string, manufacturingDate: Date): Promise<string> {
+  const prefix = buildBatchNoPrefix(catalogueNo, manufacturingDate);
   const existing = await Batch.find({ batchNo: new RegExp(`^${prefix}`) })
     .select('batchNo')
     .lean();
@@ -26,6 +30,24 @@ async function nextBatchNo(catalogueNo: string, manufacturingDate: Date): Promis
     return Number.isFinite(seq) ? Math.max(max, seq) : max;
   }, 0);
   return formatBatchNo(prefix, maxSeq + 1);
+}
+
+/** Append the batch's size/spec to the product name, with a legacy product-size fallback. */
+function nameWithSize(name: string, size?: string, legacySize?: string) {
+  const spec = size?.trim() || legacySize?.trim();
+  return spec ? `${name} ${spec}`.trim() : name;
+}
+
+/** Verify the signed-in user's password before recording an electronic signature. */
+async function verifyESignature(user: AuthUser, password: string) {
+  const dbUser = await User.findById(user.id);
+  if (!dbUser || !dbUser.isActive) {
+    throw new AppError(401, 'UNAUTHORIZED', 'User not found');
+  }
+  const valid = await verifyPassword(password, dbUser.passwordHash);
+  if (!valid) {
+    throw new AppError(401, 'INVALID_SIGNATURE', 'Electronic signature password is incorrect');
+  }
 }
 
 function serializeBatch(batch: InstanceType<typeof Batch>) {
@@ -104,11 +126,12 @@ export async function getBatch(req: Request, res: Response, next: NextFunction) 
 
 export async function createBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    const { productId, batchNo, batchSize, manufacturingDate } = req.body as {
+    const { productId, batchNo, batchSize, manufacturingDate, size } = req.body as {
       productId: string;
       batchNo?: string;
       batchSize: number;
       manufacturingDate: string | Date;
+      size?: string;
     };
 
     if (!Types.ObjectId.isValid(productId)) {
@@ -152,11 +175,11 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     const batch = await Batch.create({
       batchNo: resolvedBatchNo,
       productId: product.id,
-      // Size/spec is appended to the product name on the record, e.g.
-      // "PCN CATHETER WITH NEEDLE 10X22".
-      productName: product.size ? `${product.name} ${product.size}`.trim() : product.name,
+      // Size/spec is captured per batch (not on the product master) and appended
+      // to the product name, e.g. "PCN CATHETER WITH NEEDLE 10X22".
+      productName: nameWithSize(product.name, size, product.size),
       catalogueNo: product.catalogueNo,
-      size: product.size,
+      size: size?.trim() || product.size,
       batchSize,
       manufacturingDate: mfgDate,
       status: BatchStatus.DRAFT,
@@ -195,6 +218,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
                     sections: template.sections.map((section) => ({
                       key: section.key,
                       title: section.title,
+                      headings: section.headings ?? [],
                       instructionHeading: section.instructionHeading,
                       instructions: section.instructions ?? [],
                       tableHeading: section.tableHeading,
@@ -205,8 +229,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
                       instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
                       instructionsEnabled: section.instructionsEnabled !== false,
                       tableEnabled: section.tableEnabled !== false,
-                      image: section.image ?? undefined,
-                      imageCaption: section.imageCaption ?? undefined,
+                      layout: section.layout === 'keyValue' ? 'keyValue' : 'table',
                     })),
                   }
                 : {}),
@@ -442,7 +465,13 @@ export async function saveCustomSections(req: Request, res: Response, next: Next
     const batch = await Batch.findById(req.params.batchId);
     if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
     const input = (req.body ?? {}).sections as
-      | Record<string, { rows?: Array<Record<string, unknown>> }>
+      | Record<
+          string,
+          {
+            rows?: Array<Record<string, unknown>>;
+            signature?: { password?: string; statement?: string };
+          }
+        >
       | undefined;
     if (!input || typeof input !== 'object') {
       throw new AppError(400, 'VALIDATION_ERROR', 'sections object is required');
@@ -470,6 +499,7 @@ export async function saveCustomSections(req: Request, res: Response, next: Next
 
     /** Restricted fields: only authorized users may change them, and a select
      *  value must be one of the configured known values (authorized users). */
+    let signerVerified = false;
     for (const [key, value] of Object.entries(input)) {
       const rows = Array.isArray(value?.rows) ? value.rows.slice(0, 200) : [];
       const cfg = cfgByKey.get(key);
@@ -479,6 +509,9 @@ export async function saveCustomSections(req: Request, res: Response, next: Next
       )
         ? ((current[key] as any).rows as Array<Record<string, unknown>>)
         : [];
+      const storedSignature = (current[key] as any)?.signature as
+        | Record<string, unknown>
+        | undefined;
 
       const cleaned = rows.map((row, index) => {
         if (fields.length === 0) return row;
@@ -505,7 +538,50 @@ export async function saveCustomSections(req: Request, res: Response, next: Next
         return out;
       });
 
-      nextSections[key] = { rows: cleaned };
+      // "User" fields (Done by / Checked by) need an electronic signature on save.
+      const userFieldKeys = fields
+        .filter((field) => field?.type === 'user' && field?.key)
+        .map((field) => String(field.key));
+      const userValues = (list: Array<Record<string, unknown>>) =>
+        JSON.stringify(
+          list.map((row) => userFieldKeys.map((fieldKey) => String(row?.[fieldKey] ?? ''))),
+        );
+      const signatureStale =
+        userFieldKeys.length > 0 &&
+        (!storedSignature || userValues(cleaned) !== userValues(storedRows));
+
+      if (signatureStale) {
+        const password = value?.signature?.password;
+        if (!password) {
+          throw new AppError(
+            400,
+            'SIGNATURE_REQUIRED',
+            'An electronic signature is required to save this section',
+          );
+        }
+        if (!signerVerified) {
+          await verifyESignature(user, password);
+          signerVerified = true;
+        }
+        nextSections[key] = {
+          rows: cleaned,
+          signature: {
+            userId: user.id,
+            name: user.name,
+            employeeId: user.employeeId,
+            role: user.role,
+            signedAt: new Date().toISOString(),
+            statement:
+              value?.signature?.statement?.trim() ||
+              'I confirm the selected users performed / checked the recorded step.',
+          },
+        };
+      } else {
+        nextSections[key] = {
+          rows: cleaned,
+          ...(storedSignature ? { signature: storedSignature } : {}),
+        };
+      }
     }
     stages.customSections = nextSections;
     batch.stages = stages;

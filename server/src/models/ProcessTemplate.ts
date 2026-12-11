@@ -17,7 +17,17 @@ export interface IManufacturingStep {
 export interface IProcessField {
   key: string;
   label: string;
-  type: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'select' | 'radio' | 'checkbox';
+  type:
+    | 'text'
+    | 'textarea'
+    | 'number'
+    | 'date'
+    | 'time'
+    | 'select'
+    | 'radio'
+    | 'checkbox'
+    /** System-user picker (e.g. "Done by"); requires an e-signature on save. */
+    | 'user';
   options?: string[];
   required?: boolean;
   roles?: string[];
@@ -28,6 +38,8 @@ export interface IProcessField {
 export interface IProcessSection {
   key: string;
   title?: string;
+  /** Extra centred headings printed under the section title. */
+  headings?: string[];
   instructionHeading?: string;
   instructions?: string[];
   tableHeading?: string;
@@ -38,8 +50,8 @@ export interface IProcessSection {
   instructionHeadingEnabled?: boolean;
   instructionsEnabled?: boolean;
   tableEnabled?: boolean;
-  image?: string;
-  imageCaption?: string;
+  /** 'table' = rows of columns; 'keyValue' = name/value field list. */
+  layout?: 'table' | 'keyValue';
 }
 
 export interface IProcessTemplate extends Document {
@@ -143,11 +155,13 @@ const processTemplateSchema = new Schema<IProcessTemplate>(
       {
         key: { type: String, required: true },
         title: { type: String },
+        // Extra centred headings printed under the section title.
+        headings: [{ type: String }],
         instructionHeading: { type: String },
         instructions: [{ type: String }],
         tableHeading: { type: String },
         columns: [{ type: String }],
-        // Field definitions power the generic table for custom sections.
+        // Field definitions power the generic table / name-value list.
         fields: { type: Schema.Types.Mixed },
         // Free-form map of field id -> caption, e.g. { totalGood: 'Total good quantity:' }.
         labels: { type: Schema.Types.Mixed },
@@ -156,9 +170,8 @@ const processTemplateSchema = new Schema<IProcessTemplate>(
         instructionHeadingEnabled: { type: Boolean },
         instructionsEnabled: { type: Boolean },
         tableEnabled: { type: Boolean },
-        // Optional section image (PNG/JPEG data URL) printed under the heading.
-        image: { type: String },
-        imageCaption: { type: String },
+        // 'table' = rows of columns; 'keyValue' = name/value field list.
+        layout: { type: String, enum: ['table', 'keyValue'] },
       },
     ],
     isActive: { type: Boolean, default: true },

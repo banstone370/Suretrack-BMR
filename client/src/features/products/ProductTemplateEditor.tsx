@@ -30,7 +30,10 @@ type FieldType =
   | 'time'
   | 'select'
   | 'radio'
-  | 'checkbox';
+  | 'checkbox'
+  | 'user';
+
+type SectionLayout = 'table' | 'keyValue';
 
 interface SectionFieldRow {
   key: string;
@@ -47,6 +50,8 @@ interface SectionRow {
   key: string;
   custom: boolean;
   title: string;
+  /** Extra centred headings, one per line. */
+  headings: string;
   instructionHeading: string;
   instructions: string;
   tableHeading: string;
@@ -56,8 +61,7 @@ interface SectionRow {
   instructionHeadingEnabled: boolean;
   instructionsEnabled: boolean;
   tableEnabled: boolean;
-  image: string;
-  imageCaption: string;
+  layout: SectionLayout;
 }
 
 interface SectionDef {
@@ -79,6 +83,7 @@ const FIELD_TYPES: Array<{ value: FieldType; label: string }> = [
   { value: 'select', label: 'Dropdown' },
   { value: 'radio', label: 'Radio button' },
   { value: 'checkbox', label: 'Checkbox / multiple choice' },
+  { value: 'user', label: 'User (Done by / Checked by)' },
 ];
 
 /** Roles that can be granted edit access on a single table column. */
@@ -91,9 +96,6 @@ const FIELD_ROLES: Role[] = [
   'QA_APPROVER',
   'DISPATCH_USER',
 ];
-
-/** Section images must stay under the server's 4,000,000 char data-URL cap. */
-const MAX_IMAGE_CHARS = 4_000_000;
 
 /** Every built-in BMR PDF section with its default headings and table columns. */
 const SECTION_DEFS: SectionDef[] = [
@@ -400,6 +402,7 @@ function initialSections(t: Template): SectionRow[] {
       key,
       custom: !def,
       title: section.title ?? '',
+      headings: (section.headings ?? []).join('\n'),
       instructionHeading: section.instructionHeading ?? '',
       // The MANUFACTURING section prints the template-level manufacturing
       // instruction, so its own (now removed) editor never holds a list.
@@ -412,8 +415,7 @@ function initialSections(t: Template): SectionRow[] {
       instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
       instructionsEnabled: section.instructionsEnabled !== false,
       tableEnabled: section.tableEnabled !== false,
-      image: section.image ?? '',
-      imageCaption: section.imageCaption ?? '',
+      layout: section.layout === 'keyValue' ? 'keyValue' : 'table',
     });
   }
   for (const def of SECTION_DEFS) {
@@ -428,6 +430,7 @@ function initialSections(t: Template): SectionRow[] {
       key: def.key,
       custom: false,
       title: '',
+      headings: '',
       instructionHeading: '',
       instructions: '',
       tableHeading: '',
@@ -437,8 +440,7 @@ function initialSections(t: Template): SectionRow[] {
       instructionHeadingEnabled: true,
       instructionsEnabled: true,
       tableEnabled: true,
-      image: '',
-      imageCaption: '',
+      layout: 'table',
     });
   }
   return rows;
@@ -525,11 +527,6 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
   });
   const userOptions = usersQuery.data ?? [];
 
-  /** Per-section image file name / validation error (not sent to the server). */
-  const [imageStatus, setImageStatus] = useState<
-    Record<string, { name?: string; error?: string }>
-  >({});
-
   function buildPayload() {
     return {
       name: form.name.trim(),
@@ -581,6 +578,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
         return {
           key: section.key,
           title: section.title.trim() || undefined,
+          headings: parseLines(section.headings),
           instructionHeading: section.instructionHeading.trim() || undefined,
           // MANUFACTURING prints the template-level manufacturing instruction
           // (single source of truth) — see manufacturingSection() in the PDF renderer.
@@ -597,8 +595,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
           instructionHeadingEnabled: section.instructionHeadingEnabled,
           instructionsEnabled: section.instructionsEnabled,
           tableEnabled: section.tableEnabled,
-          image: section.image || undefined,
-          imageCaption: section.imageCaption.trim() || undefined,
+          layout: section.layout,
         };
       }),
     };
@@ -715,50 +712,6 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
     );
   }
 
-  /** Read a PNG/JPEG for one section and store it as a base64 data URL. */
-  function pickSectionImage(sectionIndex: number, file: File | undefined) {
-    const key = form.sections[sectionIndex]?.key;
-    if (!file || !key) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? '');
-      if (!/^data:image\/(png|jpeg);base64,/.test(dataUrl)) {
-        setImageStatus((prev) => ({
-          ...prev,
-          [key]: { name: file.name, error: 'Only PNG or JPEG images are supported.' },
-        }));
-        return;
-      }
-      if (dataUrl.length > MAX_IMAGE_CHARS) {
-        setImageStatus((prev) => ({
-          ...prev,
-          [key]: { name: file.name, error: 'Image too large — use a PNG/JPEG under ~2.5 MB' },
-        }));
-        return;
-      }
-      setImageStatus((prev) => ({ ...prev, [key]: { name: file.name } }));
-      setForm((prev) => ({
-        ...prev,
-        sections: prev.sections.map((row) =>
-          row.key === key ? { ...row, image: dataUrl } : row,
-        ),
-      }));
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function removeSectionImage(sectionIndex: number) {
-    const key = form.sections[sectionIndex]?.key;
-    setSection(sectionIndex, { image: '' });
-    if (key) {
-      setImageStatus((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-    }
-  }
-
   function setLabel(sectionIndex: number, key: string, value: string) {
     setForm((prev) => ({
       ...prev,
@@ -806,6 +759,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
           key: id,
           custom: true,
           title: 'NEW RECORD SECTION',
+          headings: '',
           instructionHeading: 'GENERAL INSTRUCTIONS',
           instructions: '',
           tableHeading: '',
@@ -818,8 +772,7 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
           instructionHeadingEnabled: true,
           instructionsEnabled: true,
           tableEnabled: true,
-          image: '',
-          imageCaption: '',
+          layout: 'table',
         },
       ],
     }));
@@ -977,7 +930,6 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                   const def = sectionDef(row.key);
                   const expanded = Boolean(openSections[row.key]);
                   const instructionCount = parseLines(row.instructions).length;
-                  const imgStatus = imageStatus[row.key];
                   return (
                     <div
                       key={row.key}
@@ -1142,64 +1094,42 @@ export function ProductTemplateEditor({ product, template, onClose }: Props) {
                                 onChange={(e) => setSection(index, { tableEnabled: e.target.checked })}
                                 aria-label={`Print table for ${sectionLabel(row.key)}`}
                               />
-                              Table
+                              {row.layout === 'keyValue' ? 'Values' : 'Table'}
                             </label>
                           </div>
 
                           <div className="rounded-md border border-line/70 bg-brand-50/30 px-3 py-2">
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                              Section image
+                            <label className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                              Extra headings (one per line)
+                              <textarea
+                                value={row.headings}
+                                onChange={(e) => setSection(index, { headings: e.target.value })}
+                                rows={2}
+                                placeholder="e.g. FOR BATCH SIZE 10X22"
+                                className="mt-1 w-full rounded-md border border-line bg-white px-2 py-1.5 text-xs outline-none ring-brand-800 focus:ring-2"
+                                aria-label={`Extra headings for ${sectionLabel(row.key)}`}
+                              />
+                            </label>
+                            <p className="mt-1 text-[11px] text-muted">
+                              Printed centred and underlined under the section title.
                             </p>
-                            <div className="mt-1.5 flex flex-wrap items-start gap-3">
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-line bg-white px-2 py-1.5 text-xs font-medium hover:bg-brand-50">
-                                <Plus size={12} />
-                                {row.image ? 'Replace image' : 'Choose image'}
-                                <input
-                                  type="file"
-                                  accept="image/png,image/jpeg"
-                                  className="sr-only"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = '';
-                                    pickSectionImage(index, file);
-                                  }}
-                                />
+                            {row.custom && (
+                              <label className="mt-2 block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                Layout
+                                <select
+                                  value={row.layout}
+                                  onChange={(e) =>
+                                    setSection(index, {
+                                      layout: e.target.value as SectionLayout,
+                                    })
+                                  }
+                                  className={smallInput}
+                                  aria-label={`Layout for ${sectionLabel(row.key)}`}
+                                >
+                                  <option value="table">Table (columns)</option>
+                                  <option value="keyValue">Name &amp; value (two columns)</option>
+                                </select>
                               </label>
-                              {row.image && (
-                                <div className="flex items-start gap-2">
-                                  <img
-                                    src={row.image}
-                                    alt={row.imageCaption || 'Section'}
-                                    className="h-16 w-auto max-w-[10rem] rounded border border-line bg-white object-contain"
-                                  />
-                                  <div className="min-w-0 space-y-1">
-                                    <p className="max-w-[14rem] truncate text-[11px] text-muted">
-                                      {imgStatus?.name || row.imageCaption || 'Section image'}
-                                    </p>
-                                    <input
-                                      value={row.imageCaption}
-                                      onChange={(e) =>
-                                        setSection(index, { imageCaption: e.target.value })
-                                      }
-                                      maxLength={160}
-                                      placeholder="Image caption (optional)"
-                                      className={smallInput}
-                                      aria-label={`Image caption for ${sectionLabel(row.key)}`}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => removeSectionImage(index)}
-                                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-danger hover:bg-red-50"
-                                      aria-label={`Remove image for ${sectionLabel(row.key)}`}
-                                    >
-                                      <Trash2 size={12} /> Remove
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                            {imgStatus?.error && (
-                              <p className="mt-1.5 text-[11px] text-danger">{imgStatus.error}</p>
                             )}
                           </div>
 

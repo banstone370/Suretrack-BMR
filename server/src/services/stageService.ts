@@ -331,6 +331,17 @@ function validateSterilizationPayload(payload: Record<string, unknown>, forSubmi
   }
 }
 
+function validateLabellingImage(payload: Record<string, unknown>) {
+  const image = payload.labelImage;
+  if (image === undefined || image === null || image === '') return;
+  if (typeof image !== 'string' || !/^data:image\/(png|jpeg);base64,/.test(image)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Label image must be a PNG or JPEG');
+  }
+  if (image.length > 4_000_000) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Label image is too large (max ~2.5 MB)');
+  }
+}
+
 function validateLabellingPayload(payload: Record<string, unknown>) {
   const labelsPrinted = Number(payload.labelsPrinted);
   const labelsUsed = Number(payload.labelsUsed);
@@ -462,6 +473,7 @@ function validateStagePayload(
       validateSterilizationPayload(payload, forSubmit);
       break;
     case 'labelling':
+      validateLabellingImage(payload);
       if (forSubmit) validateLabellingPayload(payload);
       break;
     case 'sterility':

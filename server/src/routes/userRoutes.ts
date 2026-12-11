@@ -9,8 +9,8 @@ const router = Router();
 
 router.use(requireAuth);
 
-// Lightweight user list for template editors (before the users:manage guard).
-router.get('/options', requirePermission('products:manage'), authController.listUserOptions);
+// Lightweight user list for stage entry (e.g. "Done by" user pickers) and template editors.
+router.get('/options', authController.listUserOptions);
 
 router.use(requirePermission('users:manage'));
 

@@ -21,6 +21,8 @@ export const createBatchSchema = z.object({
   batchNo: z.string().min(1).optional(),
   batchSize: z.number().int().positive(),
   manufacturingDate: z.string().or(z.date()),
+  /** Size / spec for this batch, e.g. "10X22" (no longer stored on the product). */
+  size: z.string().trim().max(80).optional(),
 });
 
 export const updateBatchDraftSchema = z.object({
@@ -90,7 +92,18 @@ export const createProductSchema = z.object({
 export const sectionFieldSchema = z.object({
   key: z.string().trim().min(1).max(60),
   label: z.string().trim().min(1).max(120),
-  type: z.enum(['text', 'textarea', 'number', 'date', 'time', 'select', 'radio', 'checkbox']),
+  type: z.enum([
+    'text',
+    'textarea',
+    'number',
+    'date',
+    'time',
+    'select',
+    'radio',
+    'checkbox',
+    /** System-user picker (e.g. "Done by"); requires an e-signature on save. */
+    'user',
+  ]),
   /** Known values for this column: choices for select/radio, suggestions otherwise. */
   options: z.array(z.string().trim().min(1)).max(50).optional(),
   required: z.boolean().optional(),
@@ -103,30 +116,26 @@ export const sectionFieldSchema = z.object({
 export const bmrSectionSchema = z.object({
   key: z.string().trim().min(1).max(60),
   title: z.string().trim().max(160).optional(),
+  /** Extra centred headings printed under the section title. */
+  headings: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
   instructionHeading: z.string().trim().max(160).optional(),
   instructions: z.array(z.string().trim().min(1)).max(60).optional(),
   tableHeading: z.string().trim().max(200).optional(),
   columns: z.array(z.string().trim().max(80)).max(20).optional(),
-  fields: z.array(sectionFieldSchema).max(20).optional(),
+  fields: z.array(sectionFieldSchema).max(40).optional(),
   labels: z.record(z.string().max(60), z.string().trim().max(200)).optional(),
   enabled: z.boolean().optional(),
   /** Per-section print choices (default true when omitted). */
   instructionHeadingEnabled: z.boolean().optional(),
   instructionsEnabled: z.boolean().optional(),
   tableEnabled: z.boolean().optional(),
-  /** Optional section image (PNG/JPEG data URL) printed under the heading. */
-  image: z
-    .string()
-    .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/, 'Image must be a PNG or JPEG data URL')
-    .max(4_000_000)
-    .optional(),
-  imageCaption: z.string().trim().max(160).optional(),
+  /** How the section's fields are laid out: table rows or a name/value list. */
+  layout: z.enum(['table', 'keyValue']).optional(),
 });
 
 export const updateProductSchema = z.object({
   name: z.string().trim().min(1).optional(),
   catalogueNo: z.string().trim().min(1).optional(),
-  size: z.string().trim().max(80).optional(),
   description: z.string().trim().optional(),
   defaultBatchSize: z.number().int().positive().optional(),
   shelfLifeMonths: z.number().int().positive().optional(),

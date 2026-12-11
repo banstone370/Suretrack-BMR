@@ -33,6 +33,7 @@ function normalizeSections(list: SectionsInput) {
     return {
       key: section.key,
       title: section.title?.trim() || undefined,
+      headings: (section.headings ?? []).map((heading) => heading.trim()).filter(Boolean),
       instructionHeading: section.instructionHeading?.trim() || undefined,
       instructions: (section.instructions ?? []).map((line) => line.trim()).filter(Boolean),
       tableHeading: section.tableHeading?.trim() || undefined,
@@ -51,13 +52,14 @@ function normalizeSections(list: SectionsInput) {
       instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
       instructionsEnabled: section.instructionsEnabled !== false,
       tableEnabled: section.tableEnabled !== false,
-      image: section.image || undefined,
-      imageCaption: section.imageCaption?.trim() || undefined,
+      layout: section.layout === 'keyValue' ? ('keyValue' as const) : ('table' as const),
     };
   });
 }
 
-function extraSectionsFrom(sections: ReturnType<typeof normalizeSections>): string[] {
+function extraSectionsFrom(
+  sections: Array<{ key: string; enabled?: boolean }>,
+): string[] {
   return sections
     .filter(
       (section) =>
@@ -72,6 +74,7 @@ function snapshotSections(list: Array<Record<string, any>>) {
   return list.map((section) => ({
     key: String(section.key ?? ''),
     title: section.title,
+    headings: Array.isArray(section.headings) ? section.headings : [],
     instructionHeading: section.instructionHeading,
     instructions: Array.isArray(section.instructions) ? section.instructions : [],
     tableHeading: section.tableHeading,
@@ -82,8 +85,7 @@ function snapshotSections(list: Array<Record<string, any>>) {
     instructionHeadingEnabled: section.instructionHeadingEnabled !== false,
     instructionsEnabled: section.instructionsEnabled !== false,
     tableEnabled: section.tableEnabled !== false,
-    image: section.image ?? undefined,
-    imageCaption: section.imageCaption ?? undefined,
+    layout: section.layout === 'keyValue' ? 'keyValue' : 'table',
   }));
 }
 
@@ -230,7 +232,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
   }
 }
 
-/** Edit product master fields (name, size/spec, shelf life, ...). */
+/** Edit product master fields (name, catalogue no, shelf life, ...). Size/spec now lives on the batch. */
 export async function updateProduct(req: Request, res: Response, next: NextFunction) {
   try {
     const product = await Product.findById(req.params.id);
@@ -260,7 +262,6 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
 
     if (body.name !== undefined) product.name = body.name;
     if (body.catalogueNo !== undefined) product.catalogueNo = body.catalogueNo.toUpperCase();
-    if (body.size !== undefined) product.size = body.size || undefined;
     if (body.description !== undefined) product.description = body.description || undefined;
     if (body.defaultBatchSize !== undefined) product.defaultBatchSize = body.defaultBatchSize;
     if (body.shelfLifeMonths !== undefined) product.shelfLifeMonths = body.shelfLifeMonths;

@@ -8,6 +8,7 @@ export function CreateBatchPage() {
   const navigate = useNavigate();
   const [productId, setProductId] = useState('');
   const [batchSize, setBatchSize] = useState(10000);
+  const [size, setSize] = useState('');
   const [batchNo, setBatchNo] = useState('');
   const [manufacturingDate, setManufacturingDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
@@ -48,6 +49,7 @@ export function CreateBatchPage() {
         batchSize: Number(batchSize),
         manufacturingDate,
         batchNo: batchNo.trim() || undefined,
+        size: size.trim() || undefined,
       });
       return data.data;
     },
@@ -110,10 +112,11 @@ export function CreateBatchPage() {
           <label className="block text-sm font-medium">
             Size / spec
             <input
-              value={selected?.size ?? ''}
-              readOnly
-              placeholder="Not set on product"
-              className="mt-1.5 w-full rounded-md border border-line bg-brand-50/50 px-3 py-2 text-muted"
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              placeholder="e.g. 10X22 (gauge x length)"
+              maxLength={80}
+              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
             />
           </label>
           <label className="block text-sm font-medium">

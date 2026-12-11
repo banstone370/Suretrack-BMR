@@ -84,6 +84,8 @@ export interface Product {
         sections?: Array<{
           key: string;
           title?: string;
+          /** Extra centred headings printed under the section title. */
+          headings?: string[];
           instructionHeading?: string;
           instructions?: string[];
           tableHeading?: string;
@@ -91,7 +93,16 @@ export interface Product {
           fields?: Array<{
             key: string;
             label: string;
-            type: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'select' | 'radio' | 'checkbox';
+            type:
+              | 'text'
+              | 'textarea'
+              | 'number'
+              | 'date'
+              | 'time'
+              | 'select'
+              | 'radio'
+              | 'checkbox'
+              | 'user';
             /** Known values: choices for select/radio, suggestions otherwise. */
             options?: string[];
             required?: boolean;
@@ -106,9 +117,8 @@ export interface Product {
           instructionHeadingEnabled?: boolean;
           instructionsEnabled?: boolean;
           tableEnabled?: boolean;
-          /** PNG/JPEG data URL printed under the section heading. */
-          image?: string;
-          imageCaption?: string;
+          /** 'table' = rows of columns; 'keyValue' = name/value field list. */
+          layout?: 'table' | 'keyValue';
         }>;
       };
 }

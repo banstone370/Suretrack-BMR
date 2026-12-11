@@ -9,7 +9,6 @@ import { ProductTemplateEditor } from './ProductTemplateEditor';
 const EMPTY_FORM = {
   name: '',
   catalogueNo: '',
-  size: '',
   description: '',
   defaultBatchSize: '10000',
   expiryYears: '5',
@@ -31,7 +30,6 @@ const EMPTY_FORM = {
 const EMPTY_EDIT_FORM = {
   name: '',
   catalogueNo: '',
-  size: '',
   description: '',
   defaultBatchSize: '10000',
   expiryYears: '5',
@@ -73,7 +71,6 @@ export function ProductsPage() {
       const payload = {
         name: form.name.trim(),
         catalogueNo: form.catalogueNo.trim(),
-        size: form.size.trim() || undefined,
         description: form.description.trim() || undefined,
         defaultBatchSize: Number(form.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(form.expiryYears) * 12),
@@ -114,7 +111,6 @@ export function ProductsPage() {
       const payload = {
         name: editForm.name.trim(),
         catalogueNo: editForm.catalogueNo.trim(),
-        size: editForm.size.trim(),
         description: editForm.description.trim(),
         defaultBatchSize: Number(editForm.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(editForm.expiryYears) * 12),
@@ -165,7 +161,6 @@ export function ProductsPage() {
     setEditForm({
       name: product.name,
       catalogueNo: product.catalogueNo,
-      size: product.size ?? '',
       description: product.description ?? '',
       defaultBatchSize: String(product.defaultBatchSize ?? 10000),
       expiryYears: String(product.shelfLifeMonths / 12),
@@ -231,15 +226,6 @@ export function ProductsPage() {
                   value={form.catalogueNo}
                   onChange={(e) => setField('catalogueNo', e.target.value)}
                   placeholder="e.g. IN-002"
-                  className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-                />
-              </label>
-              <label className="text-sm font-medium">
-                Size / spec
-                <input
-                  value={form.size}
-                  onChange={(e) => setField('size', e.target.value)}
-                  placeholder="e.g. 20X32 (gauge x length)"
                   className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
                 />
               </label>
@@ -451,15 +437,6 @@ export function ProductsPage() {
                 value={editForm.catalogueNo}
                 onChange={(e) => setEditField('catalogueNo', e.target.value)}
                 placeholder="e.g. IN-002"
-                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-              />
-            </label>
-            <label className="text-sm font-medium">
-              Size / spec
-              <input
-                value={editForm.size}
-                onChange={(e) => setEditField('size', e.target.value)}
-                placeholder="e.g. 20X32 (gauge x length)"
                 className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               />
             </label>
