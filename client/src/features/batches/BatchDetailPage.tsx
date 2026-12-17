@@ -1,3 +1,4 @@
+import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -8,7 +9,7 @@ import { CustomSectionsPanel } from '../../components/batch/CustomSectionsPanel'
 import { downloadBatchPdf } from '../audit/AuditLogsPage';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../../lib/api';
-import { formatDate } from '../../lib/utils';
+import { cn, formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchDetail } from '../../types';
 
 const STAGE_LINKS = [
@@ -184,144 +185,235 @@ export function BatchDetailPage() {
 
   const timelineState = (key: string) =>
     b.timeline.find((item) => item.key === key)?.state;
-  const stageLinkClass = (state?: 'complete' | 'current' | 'upcoming') => {
-    if (state === 'complete') {
-      return 'border-accent-600/40 bg-accent-600 text-white hover:bg-accent-500';
-    }
-    if (state === 'current') {
-      return 'border-brand-800 bg-brand-900 text-white hover:bg-brand-800 ring-2 ring-brand-800/20';
-    }
-    if (state === 'upcoming') {
-      return 'border-line bg-brand-50/60 text-muted hover:bg-brand-50';
-    }
-    return 'border-brand-800/20 bg-brand-50 text-brand-900 hover:bg-brand-100';
-  };
+  const completedStages = b.timeline.filter((item) => item.state === 'complete').length;
+  const canHold =
+    hasPermission('batch:hold') &&
+    !['ON_HOLD', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED'].includes(b.status);
+  const canResume = b.status === 'ON_HOLD' && canResolve;
+  const canCancel =
+    hasPermission('batch:cancel') &&
+    !['DISPATCHED', 'CANCELLED', 'ARCHIVED'].includes(b.status);
+  const canArchive =
+    user?.role === 'ADMIN' && ['REJECTED', 'CANCELLED'].includes(b.status);
+  const hasLifecycleActions = canHold || canResume || canCancel || canArchive;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <Link to="/batches" className="text-sm text-brand-800 hover:underline">
-          ← Batches
-        </Link>
-        <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="font-display text-xl font-semibold break-words text-brand-950 sm:text-2xl">
-              BATCH: {b.batchNo}
-            </h1>
-            <p className="mt-1 text-sm text-muted">{b.productName}</p>
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-            <BatchStatusBadge status={b.status} />
-            {hasPermission('pdf:generate') && (
-              <button
-                type="button"
-                disabled={pdfBusy}
-                onClick={async () => {
-                  setActionError('');
-                  setPdfBusy(true);
-                  try {
-                    await downloadBatchPdf(batchId!, b.batchNo);
-                  } catch {
-                    setActionError('PDF generation failed');
-                  } finally {
-                    setPdfBusy(false);
-                  }
-                }}
-                className="rounded-md border border-line bg-white px-4 py-2.5 text-sm font-medium hover:bg-brand-50 disabled:opacity-60 sm:py-2"
-              >
-                {pdfBusy ? 'Generating…' : 'Generate BMR PDF'}
-              </button>
-            )}
-            {b.status === 'DRAFT' && hasPermission('batches:submit_production') && (
-              <button
-                type="button"
-                onClick={() => start.mutate()}
-                disabled={start.isPending}
-                className="rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-60 sm:py-2"
-              >
-                {start.isPending ? 'Starting…' : 'Start Production'}
-              </button>
-            )}
-          </div>
-        </div>
-        {actionMsg && <p className="mt-2 text-sm text-accent-600">{actionMsg}</p>}
-        {actionError && <p className="mt-2 text-sm text-danger">{actionError}</p>}
-      </div>
-
-      <div className="flex flex-wrap gap-2 rounded-xl border border-line bg-white/90 p-3 shadow-sm">
-        {hasPermission('batch:hold') &&
-          !['ON_HOLD', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED'].includes(b.status) && (
-            <button
-              type="button"
-              className="rounded-md border border-warn/40 bg-amber-50 px-3 py-1.5 text-xs font-medium text-warn"
-              onClick={() => {
-                const reason = window.prompt('Hold reason');
-                if (reason) lifecycle.mutate({ action: 'hold', reason });
-              }}
-            >
-              Hold batch
-            </button>
-          )}
-        {b.status === 'ON_HOLD' && canResolve && (
-          <button
-            type="button"
-            className="rounded-md border border-accent-600/30 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-accent-600"
-            onClick={() => lifecycle.mutate({ action: 'resume' })}
-          >
-            Resume from hold
-          </button>
-        )}
-        {hasPermission('batch:cancel') &&
-          !['DISPATCHED', 'CANCELLED', 'ARCHIVED'].includes(b.status) && (
-            <button
-              type="button"
-              className="rounded-md border border-danger/30 bg-red-50 px-3 py-1.5 text-xs font-medium text-danger"
-              onClick={() => {
-                const reason = window.prompt('Cancel reason');
-                if (reason) lifecycle.mutate({ action: 'cancel', reason });
-              }}
-            >
-              Cancel batch
-            </button>
-          )}
-        {user?.role === 'ADMIN' && ['REJECTED', 'CANCELLED'].includes(b.status) && (
-          <button
-            type="button"
-            className="rounded-md border border-line bg-white px-3 py-1.5 text-xs font-medium"
-            onClick={() => lifecycle.mutate({ action: 'archive' })}
-          >
-            Archive
-          </button>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5">
-        <BatchProgress percent={b.progressPercent} />
-      </div>
-
-      <div className="-mx-1 overflow-x-auto pb-1">
-        <div className="flex min-w-max gap-2 px-1 sm:min-w-0 sm:flex-wrap">
-          {STAGE_LINKS.map((link) => (
+    <div className="space-y-5 sm:space-y-6">
+      <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
+        <div className="border-b border-line bg-gradient-to-r from-brand-50/80 via-white to-white px-4 py-4 sm:px-5">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-muted">
             <Link
-              key={link.path}
-              to={`/batches/${batchId}/${link.path}`}
-              className={`shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium ${stageLinkClass(
-                link.timeline
-                  ? timelineState(link.timeline)
-                  : undefined,
-              )}`}
+              to="/batches"
+              className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-brand-50 hover:text-brand-900"
             >
-              {link.label}
+              <ArrowLeft size={12} /> Batches
             </Link>
-          ))}
+            <ChevronRight size={12} className="text-line" aria-hidden="true" />
+            <span className="px-1 font-medium text-ink" aria-current="page">
+              {b.batchNo}
+            </span>
+          </nav>
+          <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-800">
+                Batch record
+              </p>
+              <h1 className="mt-0.5 font-display text-xl font-semibold break-words text-brand-950 sm:text-2xl">
+                {b.batchNo}
+              </h1>
+              <p className="mt-1 text-sm text-muted">{b.productName}</p>
+            </div>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+              <BatchStatusBadge status={b.status} />
+              {hasPermission('pdf:generate') && (
+                <button
+                  type="button"
+                  disabled={pdfBusy}
+                  onClick={async () => {
+                    setActionError('');
+                    setPdfBusy(true);
+                    try {
+                      await downloadBatchPdf(batchId!, b.batchNo);
+                    } catch {
+                      setActionError('PDF generation failed');
+                    } finally {
+                      setPdfBusy(false);
+                    }
+                  }}
+                  className="rounded-md border border-line bg-white px-4 py-2.5 text-sm font-medium hover:bg-brand-50 disabled:opacity-60 sm:py-2"
+                >
+                  {pdfBusy ? 'Generating…' : 'Generate BMR PDF'}
+                </button>
+              )}
+              {b.status === 'DRAFT' && hasPermission('batches:submit_production') && (
+                <button
+                  type="button"
+                  onClick={() => start.mutate()}
+                  disabled={start.isPending}
+                  className="rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-60 sm:py-2"
+                >
+                  {start.isPending ? 'Starting…' : 'Start Production'}
+                </button>
+              )}
+            </div>
+          </div>
+          {actionMsg && <p className="mt-2 text-sm text-accent-600">{actionMsg}</p>}
+          {actionError && <p className="mt-2 text-sm text-danger">{actionError}</p>}
         </div>
+
+        <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-6 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <BatchProgress percent={b.progressPercent} label="Batch progress" />
+          </div>
+          <dl className="flex shrink-0 flex-wrap gap-x-5 gap-y-1 text-xs">
+            <div className="flex items-center gap-1.5">
+              <dt className="text-muted">Catalogue</dt>
+              <dd className="font-medium text-ink">{b.catalogueNo}</dd>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <dt className="text-muted">Size</dt>
+              <dd className="font-medium text-ink">{b.size || '—'}</dd>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <dt className="text-muted">Revision</dt>
+              <dd className="font-medium text-ink">R{b.currentRevision}</dd>
+            </div>
+          </dl>
+        </div>
+
+        {hasLifecycleActions && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-line bg-brand-50/30 px-4 py-3 sm:px-5">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Batch actions
+            </span>
+            {canHold && (
+              <button
+                type="button"
+                className="rounded-md border border-warn/40 bg-amber-50 px-3 py-1.5 text-xs font-medium text-warn"
+                onClick={() => {
+                  const reason = window.prompt('Hold reason');
+                  if (reason) lifecycle.mutate({ action: 'hold', reason });
+                }}
+              >
+                Hold batch
+              </button>
+            )}
+            {canResume && (
+              <button
+                type="button"
+                className="rounded-md border border-accent-600/30 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-accent-600"
+                onClick={() => lifecycle.mutate({ action: 'resume' })}
+              >
+                Resume from hold
+              </button>
+            )}
+            {canCancel && (
+              <button
+                type="button"
+                className="rounded-md border border-danger/30 bg-red-50 px-3 py-1.5 text-xs font-medium text-danger"
+                onClick={() => {
+                  const reason = window.prompt('Cancel reason');
+                  if (reason) lifecycle.mutate({ action: 'cancel', reason });
+                }}
+              >
+                Cancel batch
+              </button>
+            )}
+            {canArchive && (
+              <button
+                type="button"
+                className="rounded-md border border-line bg-white px-3 py-1.5 text-xs font-medium"
+                onClick={() => lifecycle.mutate({ action: 'archive' })}
+              >
+                Archive
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div>
+            <h2 className="text-sm font-semibold text-brand-950">Process stages</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Open a stage to record or review its data. Completed stages stay available
+              for reference.
+            </p>
+          </div>
+          <p className="text-[11px] tabular-nums text-muted">
+            {completedStages} of {b.timeline.length} stages complete
+          </p>
+        </div>
+        <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {STAGE_LINKS.map((link) => {
+            const state = link.timeline ? timelineState(link.timeline) : undefined;
+            const complete = state === 'complete';
+            const current = state === 'current';
+            return (
+              <Link
+                key={link.path}
+                to={`/batches/${batchId}/${link.path}`}
+                className={cn(
+                  'group flex items-center gap-2.5 rounded-xl border p-2.5 transition',
+                  complete &&
+                    'border-accent-600/30 bg-emerald-50/60 text-brand-950 hover:border-accent-600/60 hover:bg-emerald-50',
+                  current &&
+                    'border-brand-900 bg-brand-900 text-white shadow-sm ring-2 ring-brand-800/20 hover:bg-brand-800',
+                  !complete &&
+                    !current &&
+                    'border-line bg-white text-brand-950 hover:border-brand-800/30 hover:bg-brand-50/60',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
+                    complete && 'border-accent-600 bg-accent-600 text-white',
+                    current && 'border-white/25 bg-white/15 text-white',
+                    !complete && !current && 'border-line bg-brand-50/60 text-muted',
+                  )}
+                >
+                  {complete ? (
+                    <Check size={14} strokeWidth={3} />
+                  ) : (
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span
+                    className={cn(
+                      'block truncate text-xs font-semibold sm:text-[13px]',
+                      current ? 'text-white' : 'text-brand-950',
+                    )}
+                  >
+                    {link.label}
+                  </span>
+                  <span
+                    className={cn(
+                      'block text-[10px] font-medium uppercase tracking-wide',
+                      complete && 'text-accent-700',
+                      current && 'text-white/75',
+                      !complete && !current && 'text-muted',
+                    )}
+                  >
+                    {link.timeline
+                      ? complete
+                        ? 'Complete'
+                        : current
+                          ? 'In progress'
+                          : 'Upcoming'
+                      : 'Records'}
+                  </span>
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-        <section className="rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-            Batch Information
-          </h2>
+        <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
+          <h2 className="text-sm font-semibold text-brand-950">Batch Information</h2>
           <dl className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <dt className="text-xs text-muted">Catalogue No.</dt>
@@ -380,10 +472,13 @@ export function BatchDetailPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5">
-          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-muted">
-            Process Timeline
-          </h2>
+        <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2 className="text-sm font-semibold text-brand-950">Process Timeline</h2>
+            <p className="text-[11px] tabular-nums text-muted">
+              {completedStages} of {b.timeline.length} complete
+            </p>
+          </div>
           <ProcessTimeline items={b.timeline} />
         </section>
       </div>
@@ -395,10 +490,8 @@ export function BatchDetailPage() {
         canEdit={hasPermission('batches:edit_production')}
       />
 
-      <section className="space-y-4 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-          Corrections / Unlock
-        </h2>
+      <section className="space-y-4 rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
+        <h2 className="text-sm font-semibold text-brand-950">Corrections / Unlock</h2>
         <p className="text-sm text-muted">
           Locked stages cannot be edited until QA or Admin approves a correction request. Approval
           unlocks the stage and bumps the batch revision.

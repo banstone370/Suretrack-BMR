@@ -147,6 +147,8 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
         packingType?: 'pouch' | 'blisterTray';
         extraSections?: string[];
         optionalStages?: string[];
+        /** Full BMR template sections (custom wording/tables/order) from the builder. */
+        sections?: SectionsInput;
       };
     };
 
@@ -158,6 +160,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     }
 
     const tpl = body.processTemplate;
+    const tplSections = tpl?.sections !== undefined ? normalizeSections(tpl.sections) : undefined;
     const template = await ProcessTemplate.create({
       name: tpl?.name?.trim() || `${body.name.trim()} BMR Template`,
       version: 1,
@@ -194,8 +197,9 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       manufacturingSteps: tpl?.manufacturingSteps?.map((step) => ({ step })),
       sealingModes: tpl?.sealingModes,
       packingType: tpl?.packingType,
-      extraSections: tpl?.extraSections,
+      extraSections: tplSections ? extraSectionsFrom(tplSections) : tpl?.extraSections,
       optionalStages: tpl?.optionalStages,
+      sections: tplSections ?? [],
       isActive: true,
     });
 

@@ -1,10 +1,13 @@
-import { Pencil } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Pencil } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../../lib/api';
+import { cn } from '../../lib/utils';
 import type { ApiResponse, Product } from '../../types';
 import { ProductTemplateEditor } from './ProductTemplateEditor';
+import { SectionsBuilder } from './SectionsBuilder';
+import { defaultSections, serializeSections, type SectionRow } from './templateSections';
 
 const EMPTY_FORM = {
   name: '',
@@ -57,6 +60,8 @@ export function ProductsPage() {
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState(EMPTY_EDIT_FORM);
   const [editError, setEditError] = useState('');
+  const [createStep, setCreateStep] = useState<1 | 2>(1);
+  const [createSections, setCreateSections] = useState<SectionRow[]>(() => defaultSections());
 
   const products = useQuery({
     queryKey: ['products'],
@@ -87,6 +92,7 @@ export function ProductsPage() {
           storageCondition: form.storageCondition.trim(),
           rmQcChecks: parseLines(form.rmQcChecks),
           ipqcChecks: parseLines(form.ipqcChecks),
+          sections: serializeSections(createSections),
         },
       };
       const { data } = await api.post<ApiResponse<Product>>('/products', payload);
@@ -95,6 +101,8 @@ export function ProductsPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       setForm(EMPTY_FORM);
+      setCreateSections(defaultSections());
+      setCreateStep(1);
       setShowForm(false);
       setError('');
     },
@@ -137,6 +145,11 @@ export function ProductsPage() {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (createStep === 1) {
+      // Native required-field validation has already passed for step 1.
+      setCreateStep(2);
+      return;
+    }
     create.mutate();
   }
 
@@ -188,6 +201,7 @@ export function ProductsPage() {
             type="button"
             onClick={() => {
               setShowForm((v) => !v);
+              setCreateStep(1);
               setEditingProductId(null);
               setEditError('');
               setError('');
@@ -204,6 +218,42 @@ export function ProductsPage() {
           onSubmit={onSubmit}
           className="space-y-5 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5"
         >
+          <ol className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line pb-4 text-xs font-medium sm:text-sm">
+            <li className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                  createStep === 1
+                    ? 'bg-brand-900 text-white'
+                    : 'bg-accent-600 text-white',
+                )}
+              >
+                {createStep === 1 ? '1' : <Check size={13} />}
+              </span>
+              <span className={createStep === 1 ? 'text-brand-950' : 'text-muted'}>
+                Product details &amp; parameters
+              </span>
+            </li>
+            <li className="h-px w-6 bg-line sm:w-10" aria-hidden="true" />
+            <li className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                  createStep === 2
+                    ? 'bg-brand-900 text-white'
+                    : 'bg-brand-50 text-muted ring-1 ring-line',
+                )}
+              >
+                2
+              </span>
+              <span className={createStep === 2 ? 'text-brand-950' : 'text-muted'}>
+                BMR template sections
+              </span>
+            </li>
+          </ol>
+
+          {createStep === 1 && (
+            <>
           <div>
             <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
               Product details
@@ -392,17 +442,60 @@ export function ProductsPage() {
               </label>
             </div>
           </div>
+            </>
+          )}
 
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-            {error ? <p className="text-sm text-danger">{error}</p> : <span />}
-            <button
-              type="submit"
-              disabled={create.isPending}
-              className="rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-60 sm:py-2"
-            >
-              {create.isPending ? 'Saving…' : 'Save product'}
-            </button>
-          </div>
+          {createStep === 1 ? (
+            <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+              {error ? (
+                <p className="text-sm text-danger">{error}</p>
+              ) : (
+                <span className="text-xs text-muted">
+                  Step 1 of 2 — product master &amp; process parameters
+                </span>
+              )}
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 sm:py-2"
+              >
+                Next: BMR template sections <ArrowRight size={15} />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <SectionsBuilder sections={createSections} onChange={setCreateSections} />
+              <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+                {error ? (
+                  <p className="text-sm text-danger">{error}</p>
+                ) : (
+                  <span className="text-xs text-muted">
+                    Step 2 of 2 — drag to arrange sections and columns, toggle what prints,
+                    then save
+                  </span>
+                )}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setCreateStep(1);
+                    }}
+                    disabled={create.isPending}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-white px-3 py-2.5 text-sm font-medium hover:bg-brand-50 disabled:opacity-60 sm:py-2"
+                  >
+                    <ArrowLeft size={15} /> Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={create.isPending}
+                    className="rounded-md bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-500 disabled:opacity-60 sm:py-2"
+                  >
+                    {create.isPending ? 'Saving…' : 'Save product'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </form>
       )}
 

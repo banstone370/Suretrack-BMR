@@ -53,42 +53,6 @@ const sealingModeSchema = z.object({
   sopRef: z.string().trim().min(1),
 });
 
-export const createProductSchema = z.object({
-  name: z.string().trim().min(1),
-  catalogueNo: z.string().trim().min(1),
-  size: z.string().trim().max(80).optional(),
-  description: z.string().trim().optional(),
-  defaultBatchSize: z.number().int().positive().optional(),
-  shelfLifeMonths: z.number().int().positive().default(60),
-  processTemplate: z
-    .object({
-      name: z.string().trim().min(1).optional(),
-      sealingTemperatureC: z.number().positive().default(200),
-      sealingSopRef: z.string().trim().min(1).default('SOP/MF/011'),
-      sealingDurationSeconds: z.number().positive().default(3),
-      sterilizationTemperatureC: z.number().positive().default(55),
-      sterilizationDurationHours: z.number().positive().default(4),
-      etoCartridgeGrams: z.number().positive().default(40),
-      sterilizationSopRef: z.string().trim().min(1).default('SOP/MF/008'),
-      sterilitySop: z.string().trim().min(1).default('SOP/QC/004'),
-      betSop: z.string().trim().min(1).default('SOP/QC/005'),
-      storageCondition: z.string().trim().min(1).default('Store at Room Temperature'),
-      rmQcChecks: z.array(z.string().trim().min(1)).optional(),
-      ipqcChecks: z.array(z.string().trim().min(1)).optional(),
-      docId: z.string().trim().optional(),
-      bmrIssueNo: z.string().trim().optional(),
-      bmrEffectiveDate: z.string().trim().optional(),
-      manufacturingInstruction: z.string().trim().optional(),
-      rawMaterials: z.array(z.string().trim().min(1)).optional(),
-      manufacturingSteps: z.array(z.string().trim().min(1)).optional(),
-      sealingModes: z.array(sealingModeSchema).optional(),
-      packingType: z.enum(['pouch', 'blisterTray']).optional(),
-      extraSections: z.array(z.enum(['CONTROL_SAMPLE', 'LABEL_OF_PRODUCT'])).optional(),
-      optionalStages: z.array(z.enum(['PACKING', 'SEALING'])).optional(),
-    })
-    .optional(),
-});
-
 export const sectionFieldSchema = z.object({
   key: z.string().trim().min(1).max(60),
   label: z.string().trim().min(1).max(120),
@@ -131,6 +95,43 @@ export const bmrSectionSchema = z.object({
   tableEnabled: z.boolean().optional(),
   /** How the section's fields are laid out: table rows or a name/value list. */
   layout: z.enum(['table', 'keyValue']).optional(),
+});
+
+export const createProductSchema = z.object({
+  name: z.string().trim().min(1),
+  catalogueNo: z.string().trim().min(1),
+  size: z.string().trim().max(80).optional(),
+  description: z.string().trim().optional(),
+  defaultBatchSize: z.number().int().positive().optional(),
+  shelfLifeMonths: z.number().int().positive().default(60),
+  processTemplate: z
+    .object({
+      name: z.string().trim().min(1).optional(),
+      sealingTemperatureC: z.number().positive().default(200),
+      sealingSopRef: z.string().trim().min(1).default('SOP/MF/011'),
+      sealingDurationSeconds: z.number().positive().default(3),
+      sterilizationTemperatureC: z.number().positive().default(55),
+      sterilizationDurationHours: z.number().positive().default(4),
+      etoCartridgeGrams: z.number().positive().default(40),
+      sterilizationSopRef: z.string().trim().min(1).default('SOP/MF/008'),
+      sterilitySop: z.string().trim().min(1).default('SOP/QC/004'),
+      betSop: z.string().trim().min(1).default('SOP/QC/005'),
+      storageCondition: z.string().trim().min(1).default('Store at Room Temperature'),
+      rmQcChecks: z.array(z.string().trim().min(1)).optional(),
+      ipqcChecks: z.array(z.string().trim().min(1)).optional(),
+      docId: z.string().trim().optional(),
+      bmrIssueNo: z.string().trim().optional(),
+      bmrEffectiveDate: z.string().trim().optional(),
+      manufacturingInstruction: z.string().trim().optional(),
+      rawMaterials: z.array(z.string().trim().min(1)).optional(),
+      manufacturingSteps: z.array(z.string().trim().min(1)).optional(),
+      sealingModes: z.array(sealingModeSchema).optional(),
+      packingType: z.enum(['pouch', 'blisterTray']).optional(),
+      extraSections: z.array(z.enum(['CONTROL_SAMPLE', 'LABEL_OF_PRODUCT'])).optional(),
+      optionalStages: z.array(z.enum(['PACKING', 'SEALING'])).optional(),
+      sections: z.array(bmrSectionSchema).max(30).optional(),
+    })
+    .optional(),
 });
 
 export const updateProductSchema = z.object({
