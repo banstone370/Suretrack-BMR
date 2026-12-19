@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BatchProgress } from '../../components/batch/BatchProgress';
+import { BatchBmrPanel } from './BatchBmrPanel';
 import { BatchStatusBadge } from '../../components/batch/BatchStatusBadge';
 import { ProcessTimeline } from '../../components/batch/ProcessTimeline';
 import { CustomSectionsPanel } from '../../components/batch/CustomSectionsPanel';
@@ -331,6 +332,8 @@ export function BatchDetailPage() {
           </div>
         )}
       </div>
+
+      <BatchBmrPanel key={b.id} batch={b} />
 
       <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

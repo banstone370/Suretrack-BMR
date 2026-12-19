@@ -1,0 +1,459 @@
+/** Client-side preview resolvers — mirror server/src/services/bmrDocument.ts semantics. */
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+export function formatDateValue(value: unknown, style: 'date' | 'time' | 'datetime' = 'date'): string {
+  if (value === undefined || value === null || value === '') return '';
+  const d = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(d.getTime())) return String(value);
+  const date = `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (style === 'time') return time;
+  if (style === 'datetime') return `${date} ${time}`;
+  return date;
+}
+
+export function formatValue(value: unknown, format?: string): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (format === 'date' || format === 'time' || format === 'datetime') return formatDateValue(value, format);
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const label = obj.name ?? obj.label ?? obj.title ?? obj.result ?? obj.value;
+    if (label !== undefined && label !== null && typeof label !== 'object') return String(label);
+    return '';
+  }
+  return String(value);
+}
+
+export function isBlank(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+}
+
+export function getPath(source: unknown, path: string): unknown {
+  if (!path) return undefined;
+  const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+  let cur: any = source;
+  for (const part of parts) {
+    if (cur === undefined || cur === null) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+export function evalCondition(rule: Record<string, any> | undefined | null, ctx: Record<string, any>): boolean {
+  if (!rule?.field) return true;
+  const actual = getPath(ctx, rule.field);
+  const expected = String(rule.value ?? '');
+  const a = isBlank(actual) ? '' : formatValue(actual);
+  switch (rule.operator || 'equals') {
+    case 'equals':
+      return a.toLowerCase() === expected.trim().toLowerCase();
+    case 'notEquals':
+      return a.toLowerCase() !== expected.trim().toLowerCase();
+    case 'contains':
+      return a.toLowerCase().includes(expected.trim().toLowerCase());
+    case 'notContains':
+      return !a.toLowerCase().includes(expected.trim().toLowerCase());
+    case 'notEmpty':
+      return !isBlank(actual);
+    case 'empty':
+      return isBlank(actual);
+    case 'gt':
+      return Number(actual) > Number(expected);
+    case 'gte':
+      return Number(actual) >= Number(expected);
+    case 'lt':
+      return Number(actual) < Number(expected);
+    case 'lte':
+      return Number(actual) <= Number(expected);
+    default:
+      return true;
+  }
+}
+
+export function evaluateFormula(formula: string, scope: Record<string, any>): number | string {
+  if (!formula) return '';
+  let tokens = 0;
+  let filled = 0;
+  let expr = formula.replace(/\{([^{}]+)\}/g, (_m, key) => {
+    tokens += 1;
+    const raw = getPath(scope, String(key).trim());
+    if (raw === undefined || raw === null || String(raw).trim() === '') return '0';
+    const n = Number(raw);
+    if (Number.isFinite(n)) {
+      filled += 1;
+      return String(n);
+    }
+    return '0';
+  });
+  if (tokens > 0 && filled === 0) return '';
+  expr = expr
+    .replace(/\bround\s*\(/g, 'Math.round(')
+    .replace(/\bmin\s*\(/g, 'Math.min(')
+    .replace(/\bmax\s*\(/g, 'Math.max(');
+  if (!/^[0-9+\-*/().,\sMathroundinax]+$/.test(expr)) return '';
+  try {
+    // eslint-disable-next-line no-new-func
+    const result = new Function(`"use strict"; return (${expr});`)();
+    if (typeof result === 'number' && Number.isFinite(result)) return Math.round(result * 10000) / 10000;
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function sampleSig(name: string, designation: string, employeeId: string) {
+  return {
+    name,
+    designation,
+    employeeId,
+    signedAt: '05/01/2026 10:30',
+    method: 'PASSWORD',
+    statement: 'I have reviewed the record and confirm the entries are correct.',
+  };
+}
+
+export function buildSampleContext(templateName = 'Sample BMR Template'): Record<string, any> {
+  const sig = sampleSig('A. Sharma', 'Production Chemist', 'EMP-102');
+  const qc = sampleSig('P. Rao', 'QC Officer', 'EMP-118');
+  const qa = sampleSig('S. Iyer', 'QA Approver', 'EMP-141');
+  const stages: Record<string, any> = {
+    rawMaterialQc: {
+      checks: [
+        { process: 'Hub checking', result: 'PASS', observation: 'Complies', checkedBy: sig, doneBy: sig },
+        { process: 'Bevel checking', result: 'PASS', observation: 'Complies', checkedBy: qc, doneBy: sig },
+        { process: 'Guide wire passing', result: 'PASS', observation: 'Complies', checkedBy: qc, doneBy: sig },
+        { process: 'Visual inspection', result: 'PASS', observation: 'Dust, burrs and foreign particles absent', checkedBy: qc, doneBy: sig },
+      ],
+    },
+    rawMaterialConsumption: {
+      lines: [
+        { rawMaterialName: 'Sample Raw Material A', supplierBatchNo: 'RM-2026-001', quantityWithdrawn: 12.5, uom: 'kg', doneBy: sig },
+        { rawMaterialName: 'Sample Raw Material B', supplierBatchNo: 'RM-2026-002', quantityWithdrawn: 4.25, uom: 'kg', doneBy: sig },
+      ],
+    },
+    manufacturing: {
+      status: 'COMPLETED',
+      process: 'The needles are made ready for sterilization.',
+      steps: [
+        { step: 'Issue of approved raw materials to production', observation: 'Completed', doneBy: sig },
+        { step: 'Compounding and dipping as per batch instruction', observation: 'Completed', doneBy: sig },
+      ],
+    },
+    inProcessQc: {
+      checks: [
+        { check: 'Dust free', result: 'PASS' },
+        { check: 'Burr free', result: 'PASS' },
+        { check: 'Foreign particle free', result: 'PASS' },
+      ],
+    },
+    visualInspection: { result: 'PASS', observation: 'No visual defects observed', doneBy: qc },
+    packing: { packedQuantity: 10000, doneBy: sig },
+    sealing: { temperatureC: 200, sopRef: 'SOP/MF/011', doneBy: sig },
+    sterilization: { cycleStatus: 'COMPLETED', temperatureC: 55, durationHours: 4, etoCartridgeGrams: 40, doneBy: sig },
+    labelling: { doneBy: sig },
+    sterilityTest: { result: 'PASS', doneBy: qc },
+    betTest: { result: 'PASS', doneBy: qc },
+    qaReview: { decision: 'APPROVED', approvedBy: qa, checkedBy: qa },
+    finishedGoods: { quantity: 10000, storageCondition: 'Store at Room Temperature', doneBy: sig },
+  };
+  return {
+    template: { name: templateName, docId: 'ST/BMR/SAMPLE-01', issueNo: '01', revisionNo: 1, effectiveDate: '05/01/2026' },
+    product: {
+      name: 'Sample Product',
+      catalogueNo: 'ST/CAT/001',
+      size: '10 x 22',
+      description: 'Single-use sterile medical device (sample data).',
+      shelfLifeMonths: 60,
+      defaultBatchSize: 10000,
+    },
+    batch: {
+      batchNo: 'BATCH-PREVIEW-001',
+      productName: 'Sample Product 10 x 22',
+      catalogueNo: 'ST/CAT/001',
+      size: '10 x 22',
+      batchSize: 10000,
+      manufacturingDate: '05/01/2026',
+      sterilityDate: '07/01/2026',
+      expiryDate: '04/01/2031',
+      status: 'RELEASED',
+      currentRevision: 1,
+      createdAt: '05/01/2026',
+    },
+    process: {
+      sterilizationParams: { temperatureC: 55, durationHours: 4, etoCartridgeGrams: 40, sopRef: 'SOP/MF/008' },
+      sealingParams: { temperatureC: 200, sopRef: 'SOP/MF/011', dwellSeconds: 3 },
+      sterilitySop: 'SOP/QC/004',
+      betSop: 'SOP/QC/005',
+      storageCondition: 'Store at Room Temperature',
+      manufacturingInstruction: 'Manufacture under controlled clean-room conditions.',
+    },
+    stages,
+    attachments: {
+      count: 2,
+      summary: 'inspection-photo.jpg, certificate-of-analysis.pdf',
+      list: [
+        { id: 'sample-1', originalName: 'inspection-photo.jpg', mimeType: 'image/jpeg', stageSlug: 'inspection', createdAt: '05/01/2026', url: '' },
+        { id: 'sample-2', originalName: 'certificate-of-analysis.pdf', mimeType: 'application/pdf', stageSlug: 'qa', createdAt: '05/01/2026', url: '' },
+      ],
+    },
+    approvals: { preparedBy: sig, checkedBy: qc, verifiedBy: qc, approvedBy: qa, authorizedSignatory: qa },
+  };
+}
+
+export interface FieldDisplay {
+  text: string;
+  raw: unknown;
+  hasValue: boolean;
+  checked: boolean;
+}
+
+export function resolveField(el: Record<string, any>, ctx: Record<string, any>): FieldDisplay {
+  const p = el.props ?? {};
+  const type = String(el.type);
+  const binding = typeof p.binding === 'string' ? p.binding.trim() : '';
+  let raw: unknown;
+  if (binding) {
+    raw = getPath(ctx, binding);
+    if (type === 'calculated' && isBlank(raw) && p.formula) raw = evaluateFormula(String(p.formula), ctx);
+  } else if (type === 'calculated' && p.formula) {
+    raw = evaluateFormula(String(p.formula), ctx);
+  }
+  if (isBlank(raw) && p.defaultValue !== undefined && p.defaultValue !== '') raw = p.defaultValue;
+  if (type === 'checkbox') {
+    const checked = raw === true || raw === 'true' || raw === 'Yes' || raw === 'on' || raw === 1 || raw === '1';
+    return { text: checked ? 'Yes' : '', raw, hasValue: checked, checked };
+  }
+  if (type === 'yesno' || type === 'passfail') {
+    let text = '';
+    if (raw === true) text = type === 'passfail' ? 'PASS' : 'Yes';
+    else if (raw === false) text = type === 'passfail' ? 'FAIL' : 'No';
+    else text = formatValue(raw);
+    return { text, raw, hasValue: !isBlank(raw), checked: /pass|yes/i.test(text) };
+  }
+  const format = p.format || (type === 'date' ? 'date' : type === 'time' ? 'time' : type === 'datetime' ? 'datetime' : undefined);
+  return { text: formatValue(raw, format), raw, hasValue: !isBlank(raw), checked: false };
+}
+
+export interface SignatureDisplay {
+  label: string;
+  name: string;
+  designation: string;
+  employeeId: string;
+  signedAt: string;
+  method: string;
+  statement: string;
+  hasValue: boolean;
+}
+
+export function resolveSignature(el: Record<string, any>, ctx: Record<string, any>): SignatureDisplay {
+  const p = el.props ?? {};
+  const binding = typeof p.binding === 'string' ? p.binding.trim() : '';
+  const value = binding ? getPath(ctx, binding) : undefined;
+  const label = String(p.label ?? '').trim();
+  if (!value || typeof value !== 'object') {
+    return { label, name: '', designation: '', employeeId: '', signedAt: '', method: '', statement: '', hasValue: false };
+  }
+  const v = value as Record<string, any>;
+  return {
+    label,
+    name: String(v.name ?? ''),
+    designation: String(v.designation ?? ''),
+    employeeId: String(v.employeeId ?? ''),
+    signedAt: v.signedAt ? formatDateValue(v.signedAt, 'datetime') : '',
+    method: String(v.method ?? ''),
+    statement: String(v.statement ?? ''),
+    hasValue: Boolean(v.name || v.signedAt),
+  };
+}
+
+export interface ResolvedColumn {
+  id: string;
+  key: string;
+  label: string;
+  type: string;
+  width: number;
+  align: string;
+  options: string[];
+  isRowNumber?: boolean;
+}
+
+export interface ResolvedCell {
+  text: string;
+  checked: boolean;
+  raw: unknown;
+  bg?: string;
+  color?: string;
+}
+
+export interface ResolvedRow {
+  cells: ResolvedCell[];
+  bg?: string;
+  color?: string;
+}
+
+function matchRule(value: unknown, op: string, expected: string): boolean {
+  const a = isBlank(value) ? '' : formatValue(value);
+  switch (op) {
+    case 'equals':
+      return a.toLowerCase() === expected.trim().toLowerCase();
+    case 'notEquals':
+      return a.toLowerCase() !== expected.trim().toLowerCase();
+    case 'contains':
+      return a.toLowerCase().includes(expected.trim().toLowerCase());
+    case 'notEmpty':
+      return !isBlank(value);
+    case 'gt':
+      return Number(value) > Number(expected);
+    case 'gte':
+      return Number(value) >= Number(expected);
+    case 'lt':
+      return Number(value) < Number(expected);
+    case 'lte':
+      return Number(value) <= Number(expected);
+    default:
+      return false;
+  }
+}
+
+function cellText(value: unknown, type: string): { text: string; checked: boolean } {
+  if (type === 'checkbox') {
+    const checked = value === true || value === 'true' || value === 'Yes' || value === 'on' || value === 1 || value === '1';
+    return { text: checked ? 'Yes' : '', checked };
+  }
+  if (type === 'signature') {
+    if (value && typeof value === 'object') {
+      const v = value as Record<string, any>;
+      const date = v.signedAt ? formatDateValue(v.signedAt, 'date') : '';
+      return { text: [v.name ?? '', date].filter(Boolean).join(' / '), checked: false };
+    }
+    return { text: formatValue(value), checked: false };
+  }
+  if (type === 'date' || type === 'time' || type === 'datetime') {
+    return { text: formatValue(value, type), checked: false };
+  }
+  if (type === 'passfail') {
+    if (value === true) return { text: 'PASS', checked: false };
+    if (value === false) return { text: 'FAIL', checked: false };
+  }
+  return { text: formatValue(value), checked: false };
+}
+
+export interface ResolvedTable {
+  columns: ResolvedColumn[];
+  rows: ResolvedRow[];
+  headerMerges: Array<{ col: number; colSpan: number }>;
+  merges: Array<{ row: number; col: number; colSpan: number }>;
+  fromAuto: boolean;
+}
+
+export function resolveTable(el: Record<string, any>, ctx: Record<string, any>): ResolvedTable {
+  const p = el.props ?? {};
+  const colsRaw: Array<Record<string, any>> = Array.isArray(p.columns) ? p.columns : [];
+  const columns: ResolvedColumn[] = [];
+  if (p.showRowNumbers) {
+    columns.push({ id: '__rownum', key: '__rownum', label: '#', type: 'rownum', width: 5, align: 'center', options: [], isRowNumber: true });
+  }
+  for (const c of colsRaw) {
+    columns.push({
+      id: String(c.id),
+      key: String(c.key),
+      label: String(c.label || c.key),
+      type: String(c.type || 'text'),
+      width: Number(c.width) || 10,
+      align: c.align || 'left',
+      options: Array.isArray(c.options) ? c.options : [],
+    });
+  }
+  const total = columns.reduce((s, c) => s + c.width, 0) || 1;
+  for (const c of columns) c.width = (c.width / total) * 100;
+  const mergesRaw: Array<{ row: number; col: number; colSpan: number }> = Array.isArray(p.merges) ? p.merges : [];
+  // Merges are authored against the user columns; shift when the automatic row-number column is present.
+  const mergeOffset = p.showRowNumbers ? 1 : 0;
+  const mergeShifted = mergesRaw.map((m) => {
+    const col = Math.min(columns.length - 1, Math.max(0, (Number(m.col) || 0) + mergeOffset));
+    return { row: m.row, col, colSpan: Math.max(1, Math.min(Number(m.colSpan) || 2, columns.length - col)) };
+  });
+  const headerMerges = mergeShifted
+    .filter((m) => m.row === -1)
+    .map((m) => ({ col: m.col, colSpan: m.colSpan }));
+  const merges = mergeShifted.filter((m) => m.row >= 0);
+  const colDefs = new Map<string, Record<string, any>>();
+  for (const c of colsRaw) {
+    colDefs.set(String(c.key), c);
+    colDefs.set(String(c.id), c);
+  }
+  const rules: Array<Record<string, any>> = Array.isArray(p.conditionalFormats) ? p.conditionalFormats : [];
+
+  const buildRow = (src: Record<string, any> | null, index: number): ResolvedRow => {
+    const cells: ResolvedCell[] = [];
+    for (const col of columns) {
+      if (col.isRowNumber) {
+        cells.push({ text: String(index + 1), checked: false, raw: index + 1 });
+        continue;
+      }
+      const def = colDefs.get(col.key) ?? {};
+      let value: unknown;
+      if (src) {
+        const bp = String(def.binding ?? '').trim();
+        if (bp) value = getPath(src, bp);
+        if (value === undefined) value = src[col.key];
+        if (value === undefined && def.id !== col.key) value = src[String(def.id)];
+        if (col.type === 'calculated' && def.formula) {
+          value = evaluateFormula(String(def.formula), { ...ctx, ...src, row: src, index });
+        }
+      }
+      const display = cellText(value ?? '', col.type);
+      const cell: ResolvedCell = { text: display.text, checked: display.checked, raw: value };
+      for (const rule of rules) {
+        if (rule.column !== '__row' && rule.column !== col.key) continue;
+        if (matchRule(value, String(rule.operator), String(rule.value ?? ''))) {
+          cell.bg = rule.bg;
+          cell.color = rule.color;
+        }
+      }
+      cells.push(cell);
+    }
+    const row: ResolvedRow = { cells };
+    for (const rule of rules) {
+      if (rule.column !== '__row') continue;
+      if (cells.some((c) => matchRule(c.raw, String(rule.operator), String(rule.value ?? '')))) {
+        row.bg = rule.bg;
+        row.color = rule.color;
+      }
+    }
+    return row;
+  };
+
+  const source = String(p.dataSource ?? 'manual').trim();
+  let rows: ResolvedRow[] = [];
+  let fromAuto = false;
+  if (source && source !== 'manual') {
+    const bound = getPath(ctx, source);
+    if (Array.isArray(bound) && bound.length > 0) {
+      fromAuto = true;
+      rows = bound.map((item, i) => buildRow(item && typeof item === 'object' ? (item as Record<string, any>) : { value: item }, i));
+    }
+  }
+  if (!fromAuto) {
+    rows = Array.from({ length: Math.max(0, Number(p.rows) || 0) }, (_, i) => buildRow(null, i));
+  }
+  return { columns, rows, headerMerges, merges, fromAuto };
+}
+
+export function stripHtmlToText(html: string): string {
+  return String(html ?? '')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}

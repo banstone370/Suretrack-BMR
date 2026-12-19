@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import attachmentRoutes from './routes/attachmentRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
+import bmrTemplateRoutes from './routes/bmrTemplateRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import batchRoutes from './routes/batchRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
@@ -66,6 +67,7 @@ export function createApp() {
   app.use('/api/v1/settings', settingsRoutes);
   app.use('/api/v1/notifications', notificationRoutes);
   app.use('/api/v1/attachments', attachmentRoutes);
+  app.use('/api/v1/bmr-templates', bmrTemplateRoutes);
 
   app.use(errorHandler);
   return app;

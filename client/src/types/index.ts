@@ -166,6 +166,21 @@ export interface BatchDetail extends BatchListItem {
     reason?: string;
   }>;
   currentRevision: number;
+  bmrTemplateId?: string;
+  bmrTemplateVersion?: number;
+  bmrTemplateSnapshot?: {
+    templateId?: string;
+    templateName?: string;
+    version?: number;
+    revisionNo?: number;
+    issueNo?: string;
+    docId?: string;
+    effectiveDate?: string;
+    override?: boolean;
+    capturedAt?: string;
+    document?: Record<string, unknown>;
+  };
+  bmrData?: Record<string, unknown>;
 }
 
 export interface DashboardSummary {

@@ -58,6 +58,11 @@ router.get(
   batchController.getBatchPdf,
 );
 router.put(
+  '/:batchId/bmr-data',
+  requirePermission('batches:edit_production', 'products:manage'),
+  batchController.saveBatchBmrData,
+);
+router.put(
   '/:batchId/custom-sections',
   requirePermission('batches:edit_production'),
   batchController.saveCustomSections,

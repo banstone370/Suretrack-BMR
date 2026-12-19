@@ -28,6 +28,8 @@ import { SopsPage } from '../features/sops/SopsPage';
 import { UsersPage } from '../features/users/UsersPage';
 import { NotificationsPage } from '../features/notifications/NotificationsPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
+import { TemplatesPage } from '../features/bmr-templates/TemplatesPage';
+import { TemplateBuilderPage } from '../features/bmr-templates/TemplateBuilderPage';
 
 function ProtectedRoute() {
   const { user, loading } = useAuth();
@@ -69,6 +71,8 @@ export function AppRouter() {
           <Route path="/batches/:batchId/dispatch" element={<BatchDispatchPage />} />
           <Route path="/batches/:batchId/audit" element={<BatchAuditPage />} />
           <Route path="/products" element={<ProductsPage />} />
+          <Route path="/bmr-templates" element={<TemplatesPage />} />
+          <Route path="/bmr-templates/:id/edit" element={<TemplateBuilderPage />} />
           <Route path="/eto-cartridges" element={<EtoCartridgesPage />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/customers" element={<CustomersPage />} />

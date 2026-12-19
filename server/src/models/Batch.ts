@@ -57,6 +57,23 @@ export interface IBatch extends Document {
     ipqcChecks: string[];
   };
   stages: Record<string, unknown>;
+  /** Snapshot of the dynamic BMR template (document + version metadata) at batch creation. */
+  bmrTemplateId?: Types.ObjectId;
+  bmrTemplateVersion?: number;
+  bmrTemplateSnapshot?: {
+    templateId: string;
+    templateName: string;
+    version: number;
+    revisionNo: number;
+    issueNo?: string;
+    docId?: string;
+    effectiveDate?: string;
+    capturedAt?: string;
+    override?: boolean;
+    document: Record<string, unknown>;
+  };
+  /** Manually entered BMR record data keyed by element id (fields / table rows / signatures). */
+  bmrData?: Record<string, unknown>;
   currentRevision: number;
   holdReason?: string;
   rejectReason?: string;
@@ -117,6 +134,10 @@ const batchSchema = new Schema<IBatch>(
         finishedGoods: { ...emptyStage() },
       }),
     },
+    bmrTemplateId: { type: Schema.Types.ObjectId, ref: 'BMRTemplate' },
+    bmrTemplateVersion: { type: Number },
+    bmrTemplateSnapshot: { type: Schema.Types.Mixed },
+    bmrData: { type: Schema.Types.Mixed },
     currentRevision: { type: Number, default: 1 },
     holdReason: String,
     rejectReason: String,

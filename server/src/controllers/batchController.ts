@@ -12,6 +12,9 @@ import { verifyPassword } from '../utils/authTokens.js';
 import type { AuthUser } from '../types/express.js';
 import { streamBmrPdf } from '../pdf/bmrGenerator.js';
 import { streamTemplateBmrPdf, DEFAULT_SECTION_ORDER } from '../pdf/bmrTemplateGenerator.js';
+import { renderBmrDocumentPdf } from '../pdf/bmrDocumentEngine.js';
+import { resolveBmrTemplateForProduct } from '../services/bmrTemplateService.js';
+import { Attachment } from '../models/Attachment.js';
 import {
   batchProgressPercent,
   buildTimeline,
@@ -172,9 +175,24 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     const defaultObservation = rmQcConfig?.labels?.defaultObservation;
     const defaultResult = rmQcConfig?.labels?.defaultResult;
 
+    // Dynamic BMR template: pick the product's assigned approved/published template
+    // and snapshot the full document so later template edits never change this batch.
+    const resolvedBmr = await resolveBmrTemplateForProduct(product);
+
     const batch = await Batch.create({
       batchNo: resolvedBatchNo,
       productId: product.id,
+      bmrTemplateId: resolvedBmr?.template._id,
+      bmrTemplateVersion: resolvedBmr?.version?.version,
+      bmrTemplateSnapshot: resolvedBmr
+        ? {
+            ...resolvedBmr.meta,
+            capturedAt: new Date().toISOString(),
+            override: resolvedBmr.override,
+            document: resolvedBmr.document,
+          }
+        : undefined,
+      bmrData: {},
       // Size/spec is captured per batch (not on the product master) and appended
       // to the product name, e.g. "PCN CATHETER WITH NEEDLE 10X22".
       productName: nameWithSize(product.name, size, product.size),
@@ -617,12 +635,99 @@ export async function getBatchPdf(req: Request, res: Response, next: NextFunctio
       req,
     });
 
+    const bmrSnap = batch.bmrTemplateSnapshot as
+      | {
+          templateName?: string;
+          docId?: string;
+          issueNo?: string;
+          revisionNo?: number;
+          effectiveDate?: string;
+          version?: number;
+          document?: Record<string, unknown>;
+        }
+      | undefined;
+    if (bmrSnap?.document) {
+      const product = await Product.findById(batch.productId);
+      const attachments = await Attachment.find({ batchId: batch._id }).sort({ createdAt: 1 }).lean();
+      const result = await renderBmrDocumentPdf({
+        document: bmrSnap.document,
+        template: {
+          name: bmrSnap.templateName ?? 'BMR Template',
+          docId: bmrSnap.docId,
+          issueNo: bmrSnap.issueNo,
+          revisionNo: bmrSnap.revisionNo,
+          effectiveDate: bmrSnap.effectiveDate,
+          version: bmrSnap.version,
+        },
+        batch: batch.toObject() as unknown as Record<string, unknown>,
+        product: product ? (product.toObject() as unknown as Record<string, unknown>) : null,
+        data: (batch.bmrData ?? {}) as Record<string, unknown>,
+        attachments: attachments as Array<Record<string, unknown>>,
+        sample: false,
+      });
+      const safeBatch = String(batch.batchNo || 'BMR').replace(/[^a-zA-Z0-9._-]+/g, '-');
+      const inline = req.query.inline === '1' || req.query.inline === 'true';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Length', String(result.buffer.length));
+      res.setHeader(
+        'Content-Disposition',
+        `${inline ? 'inline' : 'attachment'}; filename="BMR-${safeBatch}.pdf"`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(result.buffer);
+      return;
+    }
+
     const snap = (batch.processParamsSnapshot ?? {}) as Record<string, unknown>;
     if (snap.docId) {
       await streamTemplateBmrPdf(batch, res);
     } else {
       await streamBmrPdf(batch, res);
     }
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Save manually entered dynamic BMR record data (fields / tables / signatures). */
+export async function saveBatchBmrData(req: Request, res: Response, next: NextFunction) {
+  try {
+    const batch = await Batch.findById(req.params.batchId);
+    if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
+    const lockedStatuses = new Set([
+      BatchStatus.RELEASED,
+      BatchStatus.DISPATCHED,
+      BatchStatus.CANCELLED,
+      BatchStatus.ARCHIVED,
+      BatchStatus.REJECTED,
+    ]);
+    if (lockedStatuses.has(batch.status)) {
+      throw new AppError(
+        400,
+        'INVALID_STATE',
+        `BMR record data cannot be edited while the batch is ${batch.status}`,
+      );
+    }
+    const body = req.body as { data: Record<string, unknown>; reason?: string };
+    if (!body?.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'data object is required');
+    }
+    const oldData = batch.bmrData ?? {};
+    batch.bmrData = body.data;
+    batch.markModified('bmrData');
+    await batch.save();
+    await writeAudit({
+      actor: req.user,
+      action: 'SAVE_BMR_DATA',
+      entityType: 'Batch',
+      entityId: batch.id,
+      batchId: batch.id,
+      oldValue: oldData,
+      newValue: body.data,
+      reason: body.reason?.trim() || undefined,
+      req,
+    });
+    res.json(ok(serializeBatch(batch)));
   } catch (err) {
     next(err);
   }
