@@ -124,10 +124,27 @@ export async function listBatches(req: Request, res: Response, next: NextFunctio
   }
 }
 
+/** For batches created before a template snapshot existed, reflect the product's currently assigned template in memory. */
+async function attachEffectiveTemplate(batch: InstanceType<typeof Batch>) {
+  const existing = batch.bmrTemplateSnapshot as { document?: { sections?: unknown[] } } | undefined;
+  if (Array.isArray(existing?.document?.sections) && existing!.document!.sections!.length > 0) return;
+  const product = await Product.findById(batch.productId);
+  if (!product) return;
+  const resolved = await resolveBmrTemplateForProduct(product);
+  if (!resolved || !Array.isArray(resolved.document?.sections) || resolved.document.sections.length === 0) return;
+  batch.bmrTemplateSnapshot = {
+    ...resolved.meta,
+    capturedAt: new Date().toISOString(),
+    override: resolved.override,
+    document: resolved.document,
+  } as InstanceType<typeof Batch>['bmrTemplateSnapshot'];
+}
+
 export async function getBatch(req: Request, res: Response, next: NextFunction) {
   try {
     const batch = await Batch.findById(req.params.batchId);
     if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
+    await attachEffectiveTemplate(batch);
     res.json(ok(serializeBatch(batch)));
   } catch (err) {
     next(err);

@@ -2,6 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { Batch, type IBatch } from '../models/Batch.js';
 import { User } from '../models/User.js';
+import { Product } from '../models/Product.js';
+import { resolveBmrTemplateForProduct } from '../services/bmrTemplateService.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { batchProgressPercent, buildTimeline } from '../workflow/batchStateMachine.js';
 import { makeSignature } from '../workflow/stageConfig.js';
@@ -38,6 +40,21 @@ async function loadBatch(batchId: string) {
   if (!Types.ObjectId.isValid(batchId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid batch id');
   const batch = await Batch.findById(batchId);
   if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
+  const existing = batch.bmrTemplateSnapshot as { document?: { sections?: unknown[] } } | undefined;
+  if (!(Array.isArray(existing?.document?.sections) && existing!.document!.sections!.length > 0)) {
+    const product = await Product.findById(batch.productId);
+    if (product) {
+      const resolved = await resolveBmrTemplateForProduct(product);
+      if (resolved && Array.isArray(resolved.document?.sections) && resolved.document.sections.length > 0) {
+        batch.bmrTemplateSnapshot = {
+          ...resolved.meta,
+          capturedAt: new Date().toISOString(),
+          override: resolved.override,
+          document: resolved.document,
+        } as typeof batch.bmrTemplateSnapshot;
+      }
+    }
+  }
   return batch;
 }
 
