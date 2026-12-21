@@ -7,6 +7,7 @@ import { requirePermission } from '../middleware/rbac.js';
 import { validateBody } from '../middleware/validate.js';
 import { createBatchSchema, updateBatchDraftSchema } from '../validators/index.js';
 import stageRoutes from './stageRoutes.js';
+import * as templateStageController from '../controllers/templateStageController.js';
 
 const router = Router();
 
@@ -77,6 +78,17 @@ router.post(
   requirePermission('batches:view_all'),
   attachmentController.upload.single('file'),
   attachmentController.uploadBatchAttachment,
+);
+
+router.get(
+  '/:batchId/template-stages/:sectionId',
+  requirePermission('batches:view_all'),
+  templateStageController.getTemplateStage,
+);
+router.put(
+  '/:batchId/template-stages/:sectionId',
+  requirePermission('batches:edit_production', 'products:manage'),
+  templateStageController.updateTemplateStage,
 );
 
 router.use('/:batchId', stageRoutes);

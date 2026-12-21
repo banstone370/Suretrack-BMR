@@ -129,6 +129,17 @@ export interface TimelineItem {
   state: 'complete' | 'current' | 'upcoming';
 }
 
+export interface ProcessStage extends TimelineItem {
+  sectionId: string;
+  title: string;
+  order: number;
+  lockState: string;
+  completedAt?: string;
+  completedByName?: string;
+  completedByRole?: string;
+  signature?: Record<string, unknown>;
+}
+
 export interface BatchListItem {
   id: string;
   batchNo: string;
@@ -160,6 +171,8 @@ export interface BatchDetail extends BatchListItem {
   processParamsSnapshot: Record<string, unknown>;
   stages: Record<string, unknown>;
   timeline: TimelineItem[];
+  processStages?: ProcessStage[];
+  templateStagesEnabled?: boolean;
   statusHistory: Array<{
     status: BatchStatus;
     at: string;

@@ -56,7 +56,7 @@ function walk(elements: SnapEl[] | undefined, out: SnapEl[]) {
 const inputCls =
   'w-full rounded-md border border-line bg-white px-2 py-1 text-xs text-ink outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-300 disabled:bg-slate-50 disabled:text-slate-500';
 
-export function BatchBmrPanel({ batch }: { batch: BatchDetail }) {
+export function BatchBmrPanel({ batch, sectionId }: { batch: BatchDetail; sectionId?: string }) {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(true);
@@ -72,9 +72,12 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail }) {
 
   const elements = useMemo(() => {
     const out: SnapEl[] = [];
-    for (const s of doc?.sections ?? []) walk(s.elements, out);
+    for (const s of doc?.sections ?? []) {
+      if (sectionId && s.id !== sectionId) continue;
+      walk(s.elements, out);
+    }
     return out;
-  }, [doc]);
+  }, [doc, sectionId]);
 
   const manualFields = useMemo(
     () =>
@@ -113,8 +116,9 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail }) {
           cleaned[k] = v;
         }
       }
+      const payload = sectionId ? { ...(batch.bmrData ?? {}), ...cleaned } : cleaned;
       const { data: res } = await api.put<ApiResponse<BatchDetail>>(`/batches/${batch.id}/bmr-data`, {
-        data: cleaned,
+        data: payload,
         reason: reason.trim() || undefined,
       });
       return res.data;

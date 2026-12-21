@@ -3,6 +3,7 @@ import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../features/auth/AuthContext';
 import { LoginPage } from '../features/auth/LoginPage';
 import { BatchDetailPage } from '../features/batches/BatchDetailPage';
+import { TemplateStagePage } from '../features/batches/TemplateStagePage';
 import { BatchesPage } from '../features/batches/BatchesPage';
 import { CreateBatchPage } from '../features/batches/CreateBatchPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
@@ -56,6 +57,7 @@ export function AppRouter() {
           <Route path="/batches" element={<BatchesPage />} />
           <Route path="/batches/create" element={<CreateBatchPage />} />
           <Route path="/batches/:batchId" element={<BatchDetailPage />} />
+          <Route path="/batches/:batchId/section/:sectionId" element={<TemplateStagePage />} />
           <Route path="/batches/:batchId/raw-material" element={<RawMaterialPage />} />
           <Route path="/batches/:batchId/manufacturing" element={<ManufacturingPage />} />
           <Route path="/batches/:batchId/qc" element={<InProcessQcPage />} />

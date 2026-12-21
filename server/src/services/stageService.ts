@@ -28,14 +28,21 @@ import {
   batchProgressPercent,
   buildTimeline,
 } from '../workflow/batchStateMachine.js';
+import { templateWorkflow } from '../workflow/templateStages.js';
 
 function serializeBatch(batch: IBatch) {
   const obj = batch.toObject();
+  const workflow = templateWorkflow(batch);
   return {
     ...obj,
     id: batch.id,
-    progressPercent: batchProgressPercent(batch.status),
-    timeline: buildTimeline(batch.status),
+    progressPercent:
+      workflow.progressPercent !== null
+        ? workflow.progressPercent
+        : batchProgressPercent(batch.status),
+    timeline: workflow.timeline.length > 0 ? workflow.timeline : buildTimeline(batch.status),
+    processStages: workflow.processStages,
+    templateStagesEnabled: workflow.templateStagesEnabled,
   };
 }
 

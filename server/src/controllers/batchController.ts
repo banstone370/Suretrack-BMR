@@ -20,6 +20,7 @@ import {
   buildTimeline,
 } from '../workflow/batchStateMachine.js';
 import * as auditController from './auditController.js';
+import { templateWorkflow } from '../workflow/templateStages.js';
 
 const DEFAULT_SECTION_KEYS = new Set(DEFAULT_SECTION_ORDER);
 
@@ -55,11 +56,17 @@ async function verifyESignature(user: AuthUser, password: string) {
 
 function serializeBatch(batch: InstanceType<typeof Batch>) {
   const obj = batch.toObject();
+  const workflow = templateWorkflow(batch);
   return {
     ...obj,
     id: batch.id,
-    progressPercent: batchProgressPercent(batch.status),
-    timeline: buildTimeline(batch.status),
+    progressPercent:
+      workflow.progressPercent !== null
+        ? workflow.progressPercent
+        : batchProgressPercent(batch.status),
+    timeline: workflow.timeline.length > 0 ? workflow.timeline : buildTimeline(batch.status),
+    processStages: workflow.processStages,
+    templateStagesEnabled: workflow.templateStagesEnabled,
   };
 }
 
@@ -106,7 +113,7 @@ export async function listBatches(req: Request, res: Response, next: NextFunctio
           sterilityDate: b.sterilityDate ?? null,
           expiryDate: b.expiryDate ?? null,
           status: b.status,
-          progressPercent: batchProgressPercent(b.status),
+          progressPercent: (() => { const w = templateWorkflow(b); return w.progressPercent !== null ? w.progressPercent : batchProgressPercent(b.status); })(),
           createdAt: b.createdAt,
         })),
         { page: pageNum, limit: limitNum, total },
@@ -255,6 +262,16 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
           : {}),
       },
       stages: {
+        ...(resolvedBmr?.document?.sections?.length
+          ? {
+              templateStages: Object.fromEntries(
+                resolvedBmr.document.sections.map((s: any, i: number) => [
+                  String(s.id || `sec_${i + 1}`),
+                  { lockState: 'OPEN' },
+                ]),
+              ),
+            }
+          : {}),
         rawMaterialQc: {
           lockState: 'OPEN',
           checks: template.rmQcChecks.map((process) => ({
@@ -463,14 +480,19 @@ export async function startBatch(req: Request, res: Response, next: NextFunction
 
 export async function getBatchTimeline(req: Request, res: Response, next: NextFunction) {
   try {
-    const batch = await Batch.findById(req.params.batchId).select('status batchNo');
+    const batch = await Batch.findById(req.params.batchId).select('status batchNo bmrTemplateSnapshot stages');
     if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
+    const workflow = templateWorkflow(batch);
     res.json(
       ok({
         batchNo: batch.batchNo,
         status: batch.status,
-        progressPercent: batchProgressPercent(batch.status),
-        timeline: buildTimeline(batch.status),
+        progressPercent:
+          workflow.progressPercent !== null
+            ? workflow.progressPercent
+            : batchProgressPercent(batch.status),
+        timeline: workflow.timeline.length > 0 ? workflow.timeline : buildTimeline(batch.status),
+        processStages: workflow.processStages,
       }),
     );
   } catch (err) {

@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { writeAudit } from '../audit/auditLogger.js';
 import { Batch } from '../models/Batch.js';
 import { batchProgressPercent, buildTimeline } from '../workflow/batchStateMachine.js';
+import { templateWorkflow } from '../workflow/templateStages.js';
 import { BatchStatus } from '../types/enums.js';
 import { AppError, ok } from '../utils/errors.js';
 import { hasPermission } from '../workflow/permissions.js';
@@ -16,11 +17,17 @@ import {
 
 function serializeBatch(batch: InstanceType<typeof Batch>) {
   const obj = batch.toObject();
+  const workflow = templateWorkflow(batch);
   return {
     ...obj,
     id: batch.id,
-    progressPercent: batchProgressPercent(batch.status),
-    timeline: buildTimeline(batch.status),
+    progressPercent:
+      workflow.progressPercent !== null
+        ? workflow.progressPercent
+        : batchProgressPercent(batch.status),
+    timeline: workflow.timeline.length > 0 ? workflow.timeline : buildTimeline(batch.status),
+    processStages: workflow.processStages,
+    templateStagesEnabled: workflow.templateStagesEnabled,
   };
 }
 

@@ -184,9 +184,12 @@ export function BatchDetailPage() {
   const canResolve =
     hasPermission('qa:release') || user?.role === 'ADMIN';
 
+  const processStages = b.processStages ?? [];
+  const hasTemplateStages = processStages.length > 0;
+  const displayTimeline = hasTemplateStages ? processStages : b.timeline;
   const timelineState = (key: string) =>
-    b.timeline.find((item) => item.key === key)?.state;
-  const completedStages = b.timeline.filter((item) => item.state === 'complete').length;
+    displayTimeline.find((item) => item.key === key)?.state;
+  const completedStages = displayTimeline.filter((item) => item.state === 'complete').length;
   const canHold =
     hasPermission('batch:hold') &&
     !['ON_HOLD', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED'].includes(b.status);
@@ -345,11 +348,63 @@ export function BatchDetailPage() {
             </p>
           </div>
           <p className="text-[11px] tabular-nums text-muted">
-            {completedStages} of {b.timeline.length} stages complete
+            {completedStages} of {displayTimeline.length} stages complete
           </p>
         </div>
         <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {STAGE_LINKS.map((link) => {
+          {hasTemplateStages &&
+            processStages.map((stage) => {
+              const complete = stage.state === 'complete';
+              const current = stage.state === 'current';
+              return (
+                <Link
+                  key={stage.sectionId}
+                  to={`/batches/${batchId}/section/${stage.sectionId}`}
+                  className={cn(
+                    'group flex items-center gap-2.5 rounded-xl border p-2.5 transition',
+                    complete &&
+                      'border-accent-600/30 bg-emerald-50/60 text-brand-950 hover:border-accent-600/60 hover:bg-emerald-50',
+                    current &&
+                      'border-brand-900 bg-brand-900 text-white shadow-sm ring-2 ring-brand-800/20 hover:bg-brand-800',
+                    !complete &&
+                      !current &&
+                      'border-line bg-white text-brand-950 hover:border-brand-800/30 hover:bg-brand-50/60',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
+                      complete && 'border-accent-600 bg-accent-600 text-white',
+                      current && 'border-white/25 bg-white/15 text-white',
+                      !complete && !current && 'border-line bg-brand-50/60 text-muted',
+                    )}
+                  >
+                    {complete ? <Check size={14} strokeWidth={3} /> : <span>{stage.order + 1}</span>}
+                  </span>
+                  <span className="min-w-0">
+                    <span
+                      className={cn(
+                        'block truncate text-xs font-semibold sm:text-[13px]',
+                        current ? 'text-white' : 'text-brand-950',
+                      )}
+                    >
+                      {stage.title}
+                    </span>
+                    <span
+                      className={cn(
+                        'block text-[10px] font-medium uppercase tracking-wide',
+                        complete && 'text-accent-700',
+                        current && 'text-white/75',
+                        !complete && !current && 'text-muted',
+                      )}
+                    >
+                      {complete ? 'Complete' : current ? 'In progress' : 'Upcoming'}
+                    </span>
+                  </span>
+                </Link>
+              );
+            })}
+          {!hasTemplateStages && STAGE_LINKS.map((link) => {
             const state = link.timeline ? timelineState(link.timeline) : undefined;
             const complete = state === 'complete';
             const current = state === 'current';
@@ -479,10 +534,10 @@ export function BatchDetailPage() {
           <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2 className="text-sm font-semibold text-brand-950">Process Timeline</h2>
             <p className="text-[11px] tabular-nums text-muted">
-              {completedStages} of {b.timeline.length} complete
+              {completedStages} of {displayTimeline.length} complete
             </p>
           </div>
-          <ProcessTimeline items={b.timeline} />
+          <ProcessTimeline items={displayTimeline} />
         </section>
       </div>
 

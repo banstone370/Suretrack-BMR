@@ -50,10 +50,12 @@ export function StageShell({
   const queryClient = useQueryClient();
   // Read the batch the stage page already loaded (useStage caches ['batch', batchId]).
   const batch = queryClient.getQueryData<BatchDetail>(['batch', batchId]);
-  const timeline = batch?.timeline ?? [];
+  const processStages = batch?.processStages ?? [];
+  const hasTemplateStages = processStages.length > 0;
+  const timeline = hasTemplateStages ? processStages : batch?.timeline ?? [];
   const completedCount = timeline.filter((item) => item.state === 'complete').length;
-  const currentKey =
-    KEY_BY_SLUG[pathname.split('/').filter(Boolean).pop() ?? ''];
+  const lastSegment = pathname.split('/').filter(Boolean).pop() ?? '';
+  const currentKey = hasTemplateStages ? lastSegment : KEY_BY_SLUG[lastSegment];
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -128,7 +130,10 @@ export function StageShell({
               className="-mx-1 mt-2.5 flex items-center overflow-x-auto px-1 pb-1.5"
             >
               {timeline.map((item, index) => {
-                const routeSlug = STAGE_ROUTES[item.key];
+                const routeSlug = hasTemplateStages ? undefined : STAGE_ROUTES[item.key];
+                const sectionId = hasTemplateStages
+                  ? (item as { sectionId?: string }).sectionId
+                  : undefined;
                 const complete = item.state === 'complete';
                 const isCurrent = item.state === 'current' || currentKey === item.key;
                 const inner = (
@@ -171,9 +176,13 @@ export function StageShell({
                         )}
                       />
                     )}
-                    {routeSlug ? (
+                    {routeSlug || sectionId ? (
                       <Link
-                        to={`/batches/${batchId}/${routeSlug}`}
+                        to={
+                          sectionId
+                            ? `/batches/${batchId}/section/${sectionId}`
+                            : `/batches/${batchId}/${routeSlug}`
+                        }
                         aria-current={isCurrent ? 'page' : undefined}
                         className={cn(
                           'flex items-center gap-1.5 rounded-full px-1 py-1 transition hover:bg-white',
