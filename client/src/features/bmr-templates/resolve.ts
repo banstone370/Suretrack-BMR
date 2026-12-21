@@ -407,6 +407,9 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
           value = evaluateFormula(String(def.formula), { ...ctx, ...src, row: src, index });
         }
       }
+      if (value === undefined && def.defaultValue !== undefined && def.defaultValue !== null && def.defaultValue !== '') {
+        value = def.defaultValue;
+      }
       const display = cellText(value ?? '', col.type);
       const cell: ResolvedCell = { text: display.text, checked: display.checked, raw: value };
       for (const rule of rules) {

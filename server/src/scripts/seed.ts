@@ -8,6 +8,7 @@ import { Sop } from '../models/Sop.js';
 import { User } from '../models/User.js';
 import { Role } from '../types/enums.js';
 import { hashPassword } from '../utils/authTokens.js';
+import { ensureIntroducerNeedleBmrTemplate } from '../services/introducerNeedleBmrTemplate.js';
 
 /** Idempotent seed — safe to run on every boot. */
 export async function runSeed(): Promise<void> {
@@ -128,8 +129,9 @@ export async function runSeed(): Promise<void> {
     product = await Product.create({
       name: 'INTRODUCER NEEDLE',
       catalogueNo: 'IN-001',
-      description: 'Introducer Needle — Batch Manufacturing Record product',
-      defaultBatchSize: 10000,
+      size: '18G x 7 cm',
+      description: 'Introducer Needle - BMR Doc SU/BMR/026',
+      defaultBatchSize: 1000,
       shelfLifeMonths: 60,
       processTemplateId: template._id,
       isActive: true,
@@ -209,6 +211,9 @@ export async function runSeed(): Promise<void> {
       console.log(`Created SOP: ${s.sopNo}`);
     }
   }
+
+  // Controlled dynamic BMR builder template for the flagship Introducer Needle product.
+  await ensureIntroducerNeedleBmrTemplate();
 
   console.log('Seed complete.');
   console.log(`Admin login: ${env.seedAdminEmail} / ${env.seedAdminPassword}`);

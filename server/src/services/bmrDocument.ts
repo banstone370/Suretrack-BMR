@@ -1138,6 +1138,11 @@ export function resolveTable(
       } else if (col.type === 'calculated' && colDef.formula) {
         value = '';
       }
+      // Template designers can pre-fill fixed record text/numbering (for example a
+      // printed process step) without preventing a batch user from clearing it.
+      if (value === undefined && colDef.defaultValue !== undefined && colDef.defaultValue !== null && colDef.defaultValue !== '') {
+        value = colDef.defaultValue;
+      }
       const display = cellDisplay(value ?? '', col);
       const cell: ResolvedTableCell = { text: display.text, checked: display.checked, raw: value };
       for (const rule of props.conditionalFormats as Array<Record<string, any>>) {

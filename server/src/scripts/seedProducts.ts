@@ -77,10 +77,11 @@ const PRODUCTS: SeedProduct[] = [
   {
     name: 'INTRODUCER NEEDLE',
     catalogueNo: 'IN-001',
-    description: 'Introducer Needle — BMR Doc SU/BMR/002',
-    defaultBatchSize: 10000,
-    docId: 'SU/BMR/002',
+    description: 'Introducer Needle - BMR Doc SU/BMR/026',
+    defaultBatchSize: 1000,
+    docId: 'SU/BMR/026',
     bmrIssueNo: '01',
+    bmrEffectiveDate: '27/11/2021',
     rawMaterials: ['Introducer needle (purchased finished part, sent for further processing)'],
     rmQcChecks: [
       'Hub checking',

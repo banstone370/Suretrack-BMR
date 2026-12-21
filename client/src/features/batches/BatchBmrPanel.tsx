@@ -53,6 +53,15 @@ function walk(elements: SnapEl[] | undefined, out: SnapEl[]) {
   }
 }
 
+function blankTableRow(cols: Array<Record<string, any>>): Record<string, any> {
+  const row: Record<string, any> = {};
+  for (const c of cols) {
+    const value = c.defaultValue;
+    if (value !== undefined && value !== null && value !== '') row[String(c.key || c.id)] = value;
+  }
+  return row;
+}
+
 const inputCls =
   'w-full rounded-md border border-line bg-white px-2 py-1 text-xs text-ink outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-300 disabled:bg-slate-50 disabled:text-slate-500';
 
@@ -325,7 +334,10 @@ export function BatchBmrPanel({ batch, sectionId }: { batch: BatchDetail; sectio
                 const cols: Array<Record<string, any>> = Array.isArray(p.columns) ? p.columns : [];
                 const existing = Array.isArray(data[table.id]) ? (data[table.id] as Array<Record<string, any>>) : null;
                 const rowCount = existing?.length ?? Math.max(0, Number(p.rows) || 0);
-                const rows: Array<Record<string, any>> = existing ?? Array.from({ length: rowCount }, () => ({}));
+                const defaults = blankTableRow(cols);
+                const rows: Array<Record<string, any>> = (existing ?? Array.from({ length: rowCount }, () => ({}))).map(
+                  (row) => ({ ...defaults, ...(row ?? {}) }),
+                );
                 return (
                   <div key={table.id} className="overflow-hidden rounded-lg border border-line">
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-[#eef2f5] px-3 py-1.5">
@@ -336,7 +348,7 @@ export function BatchBmrPanel({ batch, sectionId }: { batch: BatchDetail; sectio
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setField(table.id, [...rows, {}])}
+                            onClick={() => setField(table.id, [...rows, blankTableRow(cols)])}
                             className="inline-flex items-center gap-1 rounded border border-line bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-surface"
                           >
                             <Plus size={10} /> Add row
