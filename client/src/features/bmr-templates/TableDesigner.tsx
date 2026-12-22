@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { ALIGN_OPTIONS, COLUMN_TYPES, DATA_BINDINGS, TABLE_KINDS, tableColumns, uid } from './definitions';
 
 interface TableDesignerProps {
@@ -9,6 +10,59 @@ interface TableDesignerProps {
 const inputCls =
   'w-full rounded-md border border-line bg-white px-2 py-1 text-xs text-ink outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-300';
 const labelCls = 'block text-[10px] font-medium uppercase tracking-wide text-muted';
+
+const SEP = '\u0000';
+
+export function parseOptions(raw: string): string[] {
+  return raw
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Keeps the raw draft text locally so typing a comma or a trailing newline is
+ * not swallowed by the array round-trip. The parsed options are still stored
+ * in the template on every keystroke.
+ */
+function OptionsEditor({
+  columnKey,
+  value,
+  onChange,
+}: {
+  columnKey: string;
+  value: string[];
+  onChange: (options: string[]) => void;
+}) {
+  const [text, setText] = useState(() => value.join('\n'));
+  const prevKey = useRef(columnKey);
+  const parentJoined = value.join(SEP);
+
+  useEffect(() => {
+    if (prevKey.current !== columnKey) {
+      prevKey.current = columnKey;
+      setText(value.join('\n'));
+      return;
+    }
+    if (parseOptions(text).join(SEP) !== parentJoined) {
+      setText(value.join('\n'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnKey, parentJoined]);
+
+  return (
+    <textarea
+      className={inputCls}
+      rows={3}
+      placeholder={'One option per line, or separate with commas'}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseOptions(e.target.value));
+      }}
+    />
+  );
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -314,13 +368,16 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
               </Field>
             </div>
             {(c.type === 'select' || c.type === 'dropdown') && (
-              <Field label="Options (comma or newline separated)">
-                <textarea
-                  className={inputCls}
-                  rows={2}
-                  value={Array.isArray(c.options) ? c.options.join('\n') : ''}
-                  onChange={(e) => patchColumn(i, { options: e.target.value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) })}
+              <Field label="Options (one per line, or comma separated)">
+                <OptionsEditor
+                  columnKey={String(c.id ?? c.key ?? i)}
+                  value={Array.isArray(c.options) ? c.options.map(String) : []}
+                  onChange={(options) => patchColumn(i, { options })}
                 />
+                <p className="text-[10px] text-muted">
+                  Each option becomes a selectable value. If this column is used in “Add rows from column”, each option
+                  also generates one row.
+                </p>
               </Field>
             )}
             {c.type === 'calculated' && (
