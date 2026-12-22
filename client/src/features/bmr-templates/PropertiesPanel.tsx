@@ -1,4 +1,4 @@
-import { ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api } from '../../lib/api';
@@ -387,6 +387,16 @@ function DocumentProperties({ doc, meta, readOnly, onChangeDocument, onChangeMet
 // Section properties
 // ---------------------------------------------------------------------------
 
+const SIGN_ROLE_PRESETS: BmrSignRole[] = [
+  { id: 'DONE_BY', label: 'Done By', userId: '' },
+  { id: 'CHECKED_BY', label: 'Checked By', userId: '' },
+  { id: 'VERIFIED_BY', label: 'Verified By', userId: '' },
+  { id: 'APPROVED_BY', label: 'Approved By', userId: '' },
+  { id: 'AUTHORIZED_BY', label: 'Authorized By', userId: '' },
+  { id: 'ISSUED_BY', label: 'Issued By', userId: '' },
+  { id: 'REVIEWED_BY', label: 'Reviewed By', userId: '' },
+];
+
 function SectionProperties({ selectedSection, readOnly, onChangeSection }: PropertiesPanelProps & { section: BmrSection }) {
   const s = selectedSection;
   const usersQuery = useQuery({
@@ -450,6 +460,37 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
   };
   const userOptionLabel = (u: UserOption) =>
     `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
+  const presetIds = new Set(SIGN_ROLE_PRESETS.map((r) => r.id));
+  const roleOptions: BmrSignRole[] = [
+    ...SIGN_ROLE_PRESETS,
+    ...roles.filter((r) => !presetIds.has(r.id)),
+  ];
+  const allRolesSelected =
+    roleOptions.length > 0 && roleOptions.every((o) => roles.some((r) => r.id === o.id));
+  const toggleRequiredRole = (option: BmrSignRole) => {
+    if (roles.some((r) => r.id === option.id)) {
+      if (roles.length <= 1) return;
+      patchRoles(roles.filter((r) => r.id !== option.id));
+      return;
+    }
+    if (roles.length >= 12) return;
+    patchRoles([...roles, { id: option.id, label: option.label, userId: '' }]);
+  };
+  const toggleAllRequiredRoles = () => {
+    if (allRolesSelected) {
+      patchRoles(roles.slice(0, 1));
+      return;
+    }
+    const next = [...roles];
+    for (const option of roleOptions) {
+      if (next.length >= 12) break;
+      if (!next.some((r) => r.id === option.id)) {
+        next.push({ id: option.id, label: option.label, userId: '' });
+      }
+    }
+    patchRoles(next);
+  };
+  const requiredSummary = roles.map((r) => r.label || r.id).join(', ');
   return (
     <fieldset disabled={readOnly} className="min-w-0">
       <Group title="Section">
@@ -488,6 +529,53 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
             <Plus size={11} /> Add sign-off role
           </button>
         </div>
+        <Field
+          label="Required signatures"
+          hint="Select one, multiple, or all roles required to sign this section."
+        >
+          <details className="relative">
+            <summary
+              className={`${inputCls} flex cursor-pointer list-none items-center justify-between gap-1`}
+            >
+              <span className="truncate">{requiredSummary || 'Select required signatures'}</span>
+              <ChevronDown size={12} className="shrink-0 text-slate-400" />
+            </summary>
+            <div className="absolute z-30 mt-1 w-full rounded-lg border border-line bg-white p-1.5 shadow-lg">
+              <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-surface">
+                <input
+                  type="checkbox"
+                  checked={allRolesSelected}
+                  onChange={toggleAllRequiredRoles}
+                />
+                Select all
+              </label>
+              <div className="my-1 border-t border-line" />
+              <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                {roleOptions.map((option) => {
+                  const selected = roles.some((r) => r.id === option.id);
+                  const isPreset = presetIds.has(option.id);
+                  return (
+                    <label
+                      key={option.id}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[11px] hover:bg-surface"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={(selected && roles.length <= 1) || (!selected && roles.length >= 12)}
+                        onChange={() => toggleRequiredRole(option)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                      {!isPreset ? (
+                        <span className="text-[9px] uppercase tracking-wide text-muted">Custom</span>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </details>
+        </Field>
         <div className="space-y-2">
           {roles.map((role, index) => (
             <div key={role.id} className="space-y-1.5 rounded-lg border border-line bg-surface/40 p-2">

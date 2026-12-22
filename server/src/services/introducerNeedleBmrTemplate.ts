@@ -80,7 +80,7 @@ function signatureEl(
   id: string,
   label: string,
   extra: Record<string, any> = {},
-  signatureRole?: 'DONE_BY' | 'CHECKED_BY',
+  signatureRole?: string,
 ): El {
   return el(id, 'signature', {
     label,
@@ -180,15 +180,20 @@ function tableEl(
 }
 
 /** Source line-clearance row: Checked by ______ Verified by ______. */
-function lineClearanceBlock(prefix: string): El {
+function lineClearanceBlock(
+  prefix: string,
+  roles: { checked?: string; verified?: string } = {},
+): El {
   return columnsEl(`${prefix}_clearance`, [50, 50], 10, 4, [
     {
       key: 'checked',
-      elements: [signatureEl(`${prefix}_checked_sig`, 'Checked by', {}, 'DONE_BY')],
+      elements: [signatureEl(`${prefix}_checked_sig`, 'Checked by', {}, roles.checked ?? 'DONE_BY')],
     },
     {
       key: 'verified',
-      elements: [signatureEl(`${prefix}_verified_sig`, 'Verified by', {}, 'CHECKED_BY')],
+      elements: [
+        signatureEl(`${prefix}_verified_sig`, 'Verified by', {}, roles.verified ?? 'CHECKED_BY'),
+      ],
     },
   ]);
 }
@@ -301,7 +306,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       'Take line clearance as specified in SOP before starting the manufacturing activity',
     ]),
     headingLine('mfg_clearance_heading', 'RECORD FOR AREA/EQUIPMENT LINE CLEARANCE FOR MANUFACTURING PROCESS'),
-    lineClearanceBlock('mfg'),
+    lineClearanceBlock('mfg', { checked: 'CHECKED_BY', verified: 'VERIFIED_BY' }),
     tableEl(
       'mfg_table',
       [
@@ -316,8 +321,15 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     ),
     fieldEl('mfg_total_manufactured', 'text', 'Total quantity manufactured'),
     fieldEl('mfg_total_rejected', 'text', 'Total quantity rejected during manufacturing process.'),
-    signatureEl('mfg_verified_by', 'Verified by', { width: 62, margin: 2 }, 'CHECKED_BY'),
-  ]);
+    signatureEl('mfg_verified_by', 'Verified by', { width: 62, margin: 2 }, 'VERIFIED_BY'),
+  ], {
+    signatureMode: 'BOTH',
+    signRoles: [
+      { id: 'DONE_BY', label: 'Done By', userId: '' },
+      { id: 'CHECKED_BY', label: 'Checked By', userId: '' },
+      { id: 'VERIFIED_BY', label: 'Verified By', userId: '' },
+    ],
+  });
 
   const inprocessQc = section('sec_inprocess_quality_checking', 'INPROCESS QUALITY CHECKING', [
     tableEl(

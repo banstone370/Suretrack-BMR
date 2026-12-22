@@ -288,6 +288,8 @@ const REQUIRED_FIELD_TYPES = new Set<string>([
 /** Returns labels/details of every mandatory field/table cell that is still blank. */
 function missingRequiredEntries(batch: IBatch, sectionId: string): string[] {
   const bmrData = (batch.bmrData ?? {}) as Record<string, any>;
+  const section = findSection(batch, sectionId);
+  const roles = section?.signRoles ?? [];
   const missing: string[] = [];
   for (const el of sectionElements(batch, sectionId)) {
     const props = el.props ?? {};
@@ -301,8 +303,15 @@ function missingRequiredEntries(batch: IBatch, sectionId: string): string[] {
     if (el.type !== 'table') continue;
     const source = String(props.dataSource ?? 'manual').trim() || 'manual';
     if (source !== 'manual') continue;
+    // Signature columns are filled automatically when the matching sign-off role
+    // signs the section, so they must never block signing as manual entries.
     const requiredCols = (Array.isArray(props.columns) ? props.columns : []).filter(
-      (c: any) => c?.required === true && c.type !== 'calculated',
+      (c: any) =>
+        c?.required === true &&
+        c.type !== 'calculated' &&
+        c.type !== 'signature' &&
+        !SIGNATURE_TYPES.has(String(c.type ?? '')) &&
+        columnSignatureRole(c, roles) === null,
     );
     if (requiredCols.length === 0) continue;
     const resolved = resolveTable(el, {}, bmrData);

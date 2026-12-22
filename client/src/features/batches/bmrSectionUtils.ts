@@ -115,6 +115,16 @@ export function roleLabelOf(roles: SignRole[], roleId: string): string {
   return roles.find((r) => r.id === roleId)?.label || defaultSignRoleLabel(roleId);
 }
 
+/** A signature table column is auto-filled by role sign-off instead of manual entry. */
+export function isSignatureTableColumn(
+  col: { key?: string; label?: string; type?: string },
+  roles: SignRole[],
+): boolean {
+  const type = String(col?.type ?? '').trim();
+  if (type === 'signature' || SIGNATURE_TYPES.has(type)) return true;
+  return columnRoleId(col, roles) !== null;
+}
+
 /** Match a table column key/label to a configured role id. */
 export function columnRoleId(col: { key?: string; label?: string }, roles: SignRole[]): string | null {
   const text = `${String(col?.key ?? '')} ${String(col?.label ?? '')}`;

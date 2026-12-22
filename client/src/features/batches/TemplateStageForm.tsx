@@ -25,6 +25,7 @@ import {
   imageUrlOf,
   isManualField,
   isManualTable,
+  isSignatureTableColumn,
   resolveTableView,
   roleLabelOf,
   sectionElements,
@@ -699,28 +700,40 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     <table className="w-full min-w-[540px] border-collapse text-[11px]">
                       <thead>
                         <tr className="bg-surface/70 text-left text-[10px] uppercase tracking-wide text-slate-500">
-                          {view.columns.map((c) =>
-                            c.isRowNumber ? (
-                              <th
-                                key="__rownum"
-                                style={{ width: `${c.width}%` }}
-                                className="border-b border-line px-2 py-1.5 text-center font-semibold"
-                              >
-                                {c.label}
-                              </th>
-                            ) : (
+                          {view.columns.map((c) => {
+                            if (c.isRowNumber) {
+                              return (
+                                <th
+                                  key="__rownum"
+                                  style={{ width: `${c.width}%` }}
+                                  className="border-b border-line px-2 py-1.5 text-center font-semibold"
+                                >
+                                  {c.label}
+                                </th>
+                              );
+                            }
+                            const columnDef = p.columns?.find((pc: any) => String(pc.key) === c.key);
+                            const autoFilled = isSignatureTableColumn(
+                              {
+                                key: c.key,
+                                label: columnDef?.label ?? c.label,
+                                type: columnDef?.type ?? c.type,
+                              },
+                              roles,
+                            );
+                            return (
                               <th
                                 key={c.id}
                                 style={{ width: `${c.width}%` }}
                                 className="border-b border-line px-2 py-1.5 font-semibold"
                               >
                                 {c.label}
-                                {p.columns?.find((pc: any) => String(pc.key) === c.key)?.required === true ? (
+                                {columnDef?.required === true && !autoFilled ? (
                                   <span className="text-rose-600"> *</span>
                                 ) : null}
                               </th>
-                            ),
-                          )}
+                            );
+                          })}
                         </tr>
                       </thead>
                       <tbody>
