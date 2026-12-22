@@ -166,6 +166,7 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
         </div>
         <p className="text-[10px] text-muted">
           Choosing a column adds one row per option / default-value line of that column (for fixed process or test lists).
+          For a text column, enter one value per line in its Default value; for a dropdown, each option becomes a row.
           Leave as None to start with the blank-row count instead.
         </p>
         <Field label="Min row height (pt)">
@@ -329,7 +330,21 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
             )}
             <div className="grid grid-cols-2 gap-2">
               <Field label="Default value">
-                <input className={inputCls} value={c.defaultValue ?? ''} onChange={(e) => patchColumn(i, { defaultValue: e.target.value })} />
+                {c.type === 'text' || c.type === 'textarea' ? (
+                  <textarea
+                    className={inputCls}
+                    rows={3}
+                    placeholder="Use one line per row when used with Add rows from column"
+                    value={c.defaultValue ?? ''}
+                    onChange={(e) => patchColumn(i, { defaultValue: e.target.value })}
+                  />
+                ) : (
+                  <input
+                    className={inputCls}
+                    value={c.defaultValue ?? ''}
+                    onChange={(e) => patchColumn(i, { defaultValue: e.target.value })}
+                  />
+                )}
               </Field>
               <label className="flex items-end gap-1.5 pb-1 text-xs">
                 <input type="checkbox" checked={c.required === true} onChange={(e) => patchColumn(i, { required: e.target.checked })} />

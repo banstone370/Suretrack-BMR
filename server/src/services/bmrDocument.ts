@@ -378,7 +378,7 @@ function normalizeColumns(input: unknown): Array<Record<string, any>> {
         : [],
       formula: asString(c.formula, 500),
       required: c.required === true,
-      defaultValue: asString(c.defaultValue, 200),
+      defaultValue: asString(c.defaultValue, 4000),
     };
   });
 }
