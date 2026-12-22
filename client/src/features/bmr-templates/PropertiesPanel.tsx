@@ -1,8 +1,11 @@
 import { ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { api } from '../../lib/api';
+import type { ApiResponse, UserOption } from '../../types';
 import { ALIGN_OPTIONS, DATA_BINDINGS, FONT_FAMILIES } from './definitions';
 import { TableDesigner } from './TableDesigner';
-import type { BmrDocument, BmrElement, BmrSection } from './types';
+import type { BmrDocument, BmrSection, BmrElement } from './types';
 
 export type BuilderSelection =
   | { kind: 'doc' }
@@ -319,9 +322,28 @@ function DocumentProperties({ doc, meta, readOnly, onChangeDocument, onChangeMet
 
 function SectionProperties({ selectedSection, readOnly, onChangeSection }: PropertiesPanelProps & { section: BmrSection }) {
   const s = selectedSection;
+  const usersQuery = useQuery({
+    queryKey: ['users', 'options'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<UserOption[]>>('/users/options');
+      return data.data;
+    },
+    staleTime: 5 * 60 * 1000,
+  });
   if (!s) return null;
   const patch = (p: Partial<BmrSection>) => onChangeSection({ ...s, ...p });
   const cond = s.condition ?? { field: '', operator: 'equals', value: '' };
+  const users = usersQuery.data ?? [];
+  const signatureMode = s.signatureMode ?? 'BOTH';
+  const changeMode = (next: 'DONE_BY' | 'CHECKED_BY' | 'BOTH') => {
+    patch({
+      signatureMode: next,
+      ...(next === 'CHECKED_BY' ? { doneByUserId: '' } : {}),
+      ...(next === 'DONE_BY' ? { checkedByUserId: '' } : {}),
+    });
+  };
+  const userOptionLabel = (u: UserOption) =>
+    `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
   return (
     <fieldset disabled={readOnly} className="min-w-0">
       <Group title="Section">
@@ -344,6 +366,62 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
             Start on new page
           </label>
         </div>
+      </Group>
+      <Group title="Sign-off workflow">
+        <Field label="Required signatures" hint="Each batch inherits these default signers; an administrator can override the signer per batch.">
+          <select
+            className={inputCls}
+            value={signatureMode}
+            onChange={(e) => changeMode(e.target.value as 'DONE_BY' | 'CHECKED_BY' | 'BOTH')}
+          >
+            <option value="DONE_BY">Done By only</option>
+            <option value="CHECKED_BY">Checked By only</option>
+            <option value="BOTH">Both — Done By then Checked By</option>
+          </select>
+        </Field>
+        {signatureMode !== 'CHECKED_BY' && (
+          <Field label="Default Done By user">
+            <select
+              className={inputCls}
+              value={s.doneByUserId ?? ''}
+              onChange={(e) => patch({ doneByUserId: e.target.value })}
+            >
+              <option value="">Unassigned (admin assigns / signs)</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {userOptionLabel(u)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {signatureMode !== 'DONE_BY' && (
+          <Field label="Default Checked By user">
+            <select
+              className={inputCls}
+              value={s.checkedByUserId ?? ''}
+              onChange={(e) => patch({ checkedByUserId: e.target.value })}
+            >
+              <option value="">Unassigned (admin assigns / signs)</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {userOptionLabel(u)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {signatureMode === 'BOTH' ? (
+          <p className="text-[10px] text-muted">
+            Done By fills the section and e-signs first. Checked By then reviews read-only entries and either signs or
+            throws the section back to Done By. Mandatory fields block signing until completed.
+          </p>
+        ) : (
+          <p className="text-[10px] text-muted">
+            Only the {signatureMode === 'DONE_BY' ? 'Done By' : 'Checked By'} e-signature is required to complete this
+            section. Mandatory fields block signing until completed.
+          </p>
+        )}
       </Group>
       <Group title="Appearance">
         <Field label="Background">

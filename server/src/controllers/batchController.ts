@@ -282,10 +282,20 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
         ...(resolvedBmr?.document?.sections?.length
           ? {
               templateStages: Object.fromEntries(
-                resolvedBmr.document.sections.map((s: any, i: number) => [
-                  String(s.id || `sec_${i + 1}`),
-                  { lockState: 'OPEN' },
-                ]),
+                resolvedBmr.document.sections.map((s: any, i: number) => {
+                  const sectionId = String(s.id || `sec_${i + 1}`);
+                  const mode = s.signatureMode === 'DONE_BY' || s.signatureMode === 'CHECKED_BY' ? s.signatureMode : 'BOTH';
+                  const doneByUserId = mode !== 'CHECKED_BY' && s.doneByUserId ? String(s.doneByUserId) : '';
+                  const checkedByUserId = mode !== 'DONE_BY' && s.checkedByUserId ? String(s.checkedByUserId) : '';
+                  return [
+                    sectionId,
+                    {
+                      lockState: 'OPEN',
+                      ...(doneByUserId ? { doneByUserId } : {}),
+                      ...(checkedByUserId ? { checkedByUserId } : {}),
+                    },
+                  ];
+                }),
               ),
             }
           : {}),

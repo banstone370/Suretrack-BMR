@@ -5,7 +5,6 @@ import { useAuth } from '../auth/AuthContext';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import type { ApiResponse, Product } from '../../types';
-import { ProductTemplateEditor } from './ProductTemplateEditor';
 import { SectionsBuilder } from './SectionsBuilder';
 import { defaultSections, serializeSections, type SectionRow } from './templateSections';
 
@@ -54,7 +53,6 @@ export function ProductsPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -170,7 +168,6 @@ export function ProductsPage() {
   function openEdit(product: Product) {
     setShowForm(false);
     setError('');
-    setEditingId(null);
     setEditForm({
       name: product.name,
       catalogueNo: product.catalogueNo,
@@ -183,8 +180,6 @@ export function ProductsPage() {
   }
 
   const canManage = hasPermission('products:manage');
-  const editingProduct = (products.data ?? []).find((p) => p._id === editingId) ?? null;
-  const editingTemplate = editingProduct ? templateOf(editingProduct) : null;
   const productToEdit = (products.data ?? []).find((p) => p._id === editingProductId) ?? null;
 
   return (
@@ -671,15 +666,6 @@ export function ProductsPage() {
                   >
                     <Pencil size={13} /> Edit
                   </button>
-                  {template && (
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(product._id)}
-                      className="rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-brand-900 hover:bg-brand-50"
-                    >
-                      Edit BMR template
-                    </button>
-                  )}
                 </div>
               )}
             </article>
@@ -689,14 +675,6 @@ export function ProductsPage() {
           <p className="text-sm text-muted sm:col-span-2">No products yet. Add the first product.</p>
         )}
       </div>
-
-      {canManage && editingProduct && editingTemplate && (
-        <ProductTemplateEditor
-          product={editingProduct}
-          template={editingTemplate}
-          onClose={() => setEditingId(null)}
-        />
-      )}
     </div>
   );
 }

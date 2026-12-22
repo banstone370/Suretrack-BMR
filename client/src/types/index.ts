@@ -129,11 +129,15 @@ export interface TimelineItem {
   state: 'complete' | 'current' | 'upcoming';
 }
 
+export type StageSignatureMode = 'DONE_BY' | 'CHECKED_BY' | 'BOTH';
+
 export interface ProcessStage extends TimelineItem {
   sectionId: string;
   title: string;
   order: number;
   lockState: string;
+  signatureMode?: StageSignatureMode;
+  requiredRoles?: Array<'DONE_BY' | 'CHECKED_BY'>;
   completedAt?: string;
   completedByName?: string;
   completedByRole?: string;
@@ -142,6 +146,9 @@ export interface ProcessStage extends TimelineItem {
   checkedByUserId?: string;
   doneBy?: Record<string, unknown>;
   checkedBy?: Record<string, unknown>;
+  throwbackReason?: string;
+  thrownBackAt?: string;
+  thrownBackByName?: string;
 }
 
 export interface BatchListItem {

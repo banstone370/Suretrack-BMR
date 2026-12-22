@@ -493,12 +493,19 @@ export function normalizeElements(input: unknown[]): Array<Record<string, any>> 
     .filter(Boolean) as Array<Record<string, any>>;
 }
 
+export function normalizeSignatureMode(value: unknown): 'DONE_BY' | 'CHECKED_BY' | 'BOTH' {
+  return value === 'DONE_BY' || value === 'CHECKED_BY' || value === 'BOTH' ? value : 'BOTH';
+}
+
 export function normalizeSection(raw: unknown, index: number): Record<string, any> {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   return {
     id: asString(src.id, 80) || makeId('sec'),
     key: asString(src.key, 80),
     title: asString(src.title, 200) || `Section ${index + 1}`,
+    signatureMode: normalizeSignatureMode(src.signatureMode),
+    doneByUserId: asString(src.doneByUserId, 80),
+    checkedByUserId: asString(src.checkedByUserId, 80),
     hidden: src.hidden === true,
     pageBreakBefore: src.pageBreakBefore === true,
     instructions: asString(src.instructions, 4000),

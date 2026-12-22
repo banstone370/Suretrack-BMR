@@ -8,6 +8,8 @@ export interface BmrElement {
   elements?: BmrElement[];
 }
 
+export type BmrSectionSignatureMode = 'DONE_BY' | 'CHECKED_BY' | 'BOTH';
+
 export interface BmrSection {
   id: string;
   key: string;
@@ -18,6 +20,9 @@ export interface BmrSection {
   background?: string;
   padding?: number;
   condition?: { field: string; operator: string; value?: string };
+  signatureMode?: BmrSectionSignatureMode;
+  doneByUserId?: string;
+  checkedByUserId?: string;
   elements: BmrElement[];
 }
 

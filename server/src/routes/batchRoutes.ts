@@ -103,6 +103,11 @@ router.post(
   templateStageController.signTemplateStage,
 );
 router.post(
+  '/:batchId/template-stages/:sectionId/throwback',
+  requirePermission('batches:view_all'),
+  templateStageController.throwbackTemplateStage,
+);
+router.post(
   '/:batchId/template-stages/:sectionId/images/:elementId',
   requirePermission('batches:view_all'),
   templateStageController.uploadStageImage.single('file'),

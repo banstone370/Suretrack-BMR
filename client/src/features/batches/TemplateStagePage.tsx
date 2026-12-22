@@ -109,7 +109,19 @@ export function TemplateStagePage() {
   const isAssigned = stage.doneByUserId === user?.id || stage.checkedByUserId === user?.id;
   const canEdit =
     !locked && (hasPermission('batches:edit_production') || hasPermission('products:manage') || isAssigned);
-  const signaturesReady = Boolean(stage.doneBy && stage.checkedBy);
+  const signatureMode = stage.signatureMode ?? 'BOTH';
+  const requiredRoles: Array<'DONE_BY' | 'CHECKED_BY'> =
+    stage.requiredRoles ??
+    (signatureMode === 'BOTH'
+      ? ['DONE_BY', 'CHECKED_BY']
+      : signatureMode === 'DONE_BY'
+        ? ['DONE_BY']
+        : ['CHECKED_BY']);
+  const missingRoles = requiredRoles.filter((role) => {
+    const sig = role === 'DONE_BY' ? stage.doneBy : stage.checkedBy;
+    return !sig || !sig.name;
+  });
+  const signaturesReady = missingRoles.length === 0;
 
   return (
     <StageShell
@@ -155,7 +167,9 @@ export function TemplateStagePage() {
                 title={
                   signaturesReady
                     ? 'Complete stage'
-                    : 'Both Done By and Checked By signatures are required (or an administrator can sign both on completion).'
+                    : `Pending required signature(s): ${missingRoles
+                        .map((r) => (r === 'DONE_BY' ? 'Done By' : 'Checked By'))
+                        .join(', ')}. An administrator can sign pending role(s) while completing.`
                 }
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-2 text-xs font-semibold text-white hover:bg-accent-700"
               >

@@ -4,6 +4,7 @@ import {
   ImageUp,
   Loader2,
   Plus,
+  RotateCcw,
   Save,
   ShieldCheck,
   Trash2,
@@ -61,12 +62,30 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     setCheckedByUserId(stage.checkedByUserId ?? '');
   }, [stage.doneByUserId, stage.checkedByUserId]);
 
+  // Keep local entry state in sync after server actions (sign auto-fills table
+  // signer names, throwback/reopen clears them).
+  useEffect(() => {
+    setData({ ...(batch.bmrData ?? {}) });
+  }, [batch.bmrData]);
+
+  const roleSig = (role: SignatureRole): Record<string, any> | undefined =>
+    role === 'DONE_BY' ? stage.doneBy : stage.checkedBy;
+  const roleAssignedId = (role: SignatureRole): string =>
+    (role === 'DONE_BY' ? stage.doneByUserId : stage.checkedByUserId) ?? '';
+
   const isAdmin = hasPermission('products:manage');
   const isEditor = hasPermission('batches:edit_production');
   const isComplete = stage.state === 'complete' || stage.lockState === 'COMPLETE';
-  const isAssigned = stage.doneByUserId === user?.id || stage.checkedByUserId === user?.id;
-  const canOperate = !locked && (isAdmin || isEditor || isAssigned);
-  const editable = canOperate && !isComplete;
+  const signatureMode = stage.signatureMode ?? 'BOTH';
+  const requiredRoles: SignatureRole[] =
+    stage.requiredRoles ?? (signatureMode === 'BOTH' ? ['DONE_BY', 'CHECKED_BY'] : [signatureMode]);
+  const awaitingReview = signatureMode === 'BOTH' && Boolean(stage.doneBy) && !stage.checkedBy;
+  const finalRole = requiredRoles[requiredRoles.length - 1];
+  const finalSigned = Boolean(finalRole && roleSig(finalRole)?.name);
+  const entriesLocked = awaitingReview || finalSigned;
+  const firstRole = requiredRoles[0];
+  const firstRoleAssigned = (firstRole && roleAssignedId(firstRole) === user?.id) || false;
+  const editable = !locked && !isComplete && !entriesLocked && (isAdmin || isEditor || firstRoleAssigned);
   const canAssign = !locked && isAdmin && !isComplete;
 
   const doc = batch.bmrTemplateSnapshot?.document as
@@ -159,6 +178,25 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     },
   });
 
+  const throwback = useMutation({
+    mutationFn: async (reason: string) => {
+      const { data: res } = await api.post<ApiResponse<BatchDetail>>(
+        `/batches/${batch.id}/template-stages/${sectionId}/throwback`,
+        { reason },
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      setMsg('Section thrown back to Done By for correction.');
+      setErr('');
+      invalidate();
+    },
+    onError: (e: unknown) => {
+      setMsg('');
+      setErr(errMessage(e, 'Could not throw this section back'));
+    },
+  });
+
   const upload = useMutation({
     mutationFn: async ({ elementId, file }: { elementId: string; file: File }) => {
       const form = new FormData();
@@ -197,12 +235,13 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     setField(tableId, next);
   };
 
-  const roleSig = (role: SignatureRole): Record<string, any> | undefined =>
-    role === 'DONE_BY' ? stage.doneBy : stage.checkedBy;
-  const roleAssignedId = (role: SignatureRole): string =>
-    (role === 'DONE_BY' ? stage.doneByUserId : stage.checkedByUserId) ?? '';
-  const canSignRole = (role: SignatureRole): boolean =>
-    !locked && !isComplete && (isAdmin || roleAssignedId(role) === user?.id);
+  const canSignRole = (role: SignatureRole): boolean => {
+    if (locked || isComplete || !requiredRoles.includes(role)) return false;
+    if (roleSig(role)?.name) return false;
+    if (role === 'CHECKED_BY' && requiredRoles.includes('DONE_BY') && !stage.doneBy) return false;
+    if (role === 'DONE_BY' && stage.checkedBy) return false;
+    return isAdmin || roleAssignedId(role) === user?.id;
+  };
 
   return (
     <div className="space-y-4">
@@ -212,10 +251,30 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           signatures.
         </div>
       )}
-      {!isComplete && !canOperate && (
+      {!isComplete && stage.throwbackReason && !stage.doneBy && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+          <RotateCcw size={13} className="mt-0.5 shrink-0" />
+          <span>
+            Thrown back to Done By{stage.thrownBackByName ? ` by ${stage.thrownBackByName}` : ''}
+            {stage.thrownBackAt ? ` on ${formatDate(stage.thrownBackAt)}` : ''}. Reason: {stage.throwbackReason}
+          </span>
+        </div>
+      )}
+      {!isComplete && awaitingReview && (
+        <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+          <ShieldCheck size={13} /> Done By has signed. Entries are read-only pending Checked By review — Checked By can
+          sign approval or throw the section back to Done By.
+        </div>
+      )}
+      {!isComplete && entriesLocked && !awaitingReview && (
         <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-slate-600">
-          <ShieldCheck size={13} /> You have read-only access. Only assigned signers or users with production edit
-          permission can enter data.
+          <ShieldCheck size={13} /> Entries are locked because the required signature has been recorded.
+        </div>
+      )}
+      {!isComplete && !editable && !entriesLocked && (
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-slate-600">
+          <ShieldCheck size={13} /> You have read-only access. Only the assigned {roleLabel(firstRole)} user or users
+          with production edit permission can enter data.
         </div>
       )}
 
@@ -224,18 +283,44 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           <div>
             <h2 className="text-sm font-semibold text-brand-950">Section signers &amp; e-signatures</h2>
             <p className="mt-0.5 text-[11px] text-muted">
-              Assign system users for Done By and Checked By. Administrators can sign both roles; assigned users can
-              sign only the role assigned to them. Both signatures are required to complete the stage.
+              Required for this section:{' '}
+              <span className="font-semibold text-slate-700">
+                {requiredRoles.map((r) => roleLabel(r)).join(signatureMode === 'BOTH' ? ' → ' : '')}
+              </span>
+              . {signatureMode === 'BOTH'
+                ? 'Done By fills the entries and signs first; Checked By then reviews read-only entries and can sign or throw back.'
+                : 'Mandatory fields must be completed before signing.'}{' '}
+              Administrators can sign any enabled role and override the assigned user.
             </p>
           </div>
+          {signatureMode === 'BOTH' && stage.doneBy && !isComplete && !locked && (isAdmin || roleAssignedId('CHECKED_BY') === user?.id) && (
+            <button
+              type="button"
+              disabled={throwback.isPending}
+              onClick={() => {
+                const reason = window.prompt('Reason for throwing this section back to Done By');
+                if (reason?.trim()) {
+                  setMsg('');
+                  setErr('');
+                  throwback.mutate(reason.trim());
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+            >
+              {throwback.isPending ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Throw
+              back to Done By
+            </button>
+          )}
         </div>
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {(['DONE_BY', 'CHECKED_BY'] as SignatureRole[]).map((role) => {
+          {requiredRoles.map((role) => {
             const label = roleLabel(role);
             const sig = roleSig(role);
             const assignedId = roleAssignedId(role);
             const assignedUser = userMap.get(assignedId);
+            const waitingForDoneBy =
+              role === 'CHECKED_BY' && requiredRoles.includes('DONE_BY') && !stage.doneBy;
             return (
               <div key={role} className="space-y-2 rounded-xl border border-line bg-surface/40 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -246,7 +331,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     </span>
                   ) : (
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                      Pending
+                      {waitingForDoneBy ? 'Waiting for Done By' : 'Pending'}
                     </span>
                   )}
                 </div>
@@ -307,9 +392,11 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 )}
                 {!canSignRole(role) && !sig?.name && !isComplete && (
                   <p className="text-[10px] text-muted">
-                    {isAdmin
-                      ? ''
-                      : `Only the assigned ${label} user or an administrator can sign this role.`}
+                    {waitingForDoneBy
+                      ? 'Done By must sign this section first. Checked By can then review, sign or throw it back.'
+                      : isAdmin
+                        ? ''
+                        : `Only the assigned ${label} user or an administrator can sign this role.`}
                   </p>
                 )}
               </div>
@@ -615,9 +702,31 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                               const val = row?.[key];
                               const ctype = c.type;
                               const options: string[] = Array.isArray(c.options) ? c.options.map(String) : [];
+                              const isFilledSignature =
+                                val && typeof val === 'object' && ('name' in val || 'signedAt' in val);
                               return (
                                 <td key={c.id} className="px-1.5 py-1 align-middle">
-                                  {ctype === 'checkbox' ? (
+                                  {ctype === 'signature' || isFilledSignature ? (
+                                    isFilledSignature ? (
+                                      <span
+                                        title={
+                                          val.designation
+                                            ? `${String(val.name)} - ${String(val.designation)}`
+                                            : String(val.name ?? 'Signed')
+                                        }
+                                        className="block rounded bg-emerald-50/70 px-1.5 py-1 text-[10.5px] font-medium leading-4 text-emerald-900"
+                                      >
+                                        {String(val.name ?? '')}
+                                        {val.signedAt ? (
+                                          <span className="block text-[9px] font-normal text-emerald-700">
+                                            {formatDate(String(val.signedAt))}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                    ) : (
+                                      <span className="block px-1.5 py-1 text-[10px] text-muted">—</span>
+                                    )
+                                  ) : ctype === 'checkbox' ? (
                                     <input
                                       type="checkbox"
                                       disabled={!editable}
@@ -723,6 +832,9 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
         onClose={() => setSignRole(null)}
         onConfirm={async ({ password, statement }) => {
           if (!signRole) return;
+          // Persist the current entries first so mandatory-field validation and
+          // signer auto-fill run against what the operator just entered.
+          if (editable) await save.mutateAsync();
           await sign.mutateAsync({ role: signRole, password, statement });
           setSignRole(null);
         }}

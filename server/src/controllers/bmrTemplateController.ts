@@ -17,12 +17,8 @@ import { User } from '../models/User.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { AppError, ok } from '../utils/errors.js';
 import { verifyPassword } from '../utils/authTokens.js';
-import {
-  emptyDocument,
-  normalizeDocument,
-  normalizeElements,
-  normalizeSection,
-} from '../services/bmrDocument.js';
+import { emptyDocument, normalizeDocument, normalizeElements, normalizeSection } from '../services/bmrDocument.js';
+import { propagateBmrTemplateToActiveBatches } from '../services/bmrTemplatePropagation.js';
 import {
   ASSET_URL_PREFIX,
   BMR_ASSET_ROOT,
@@ -324,6 +320,7 @@ export async function updateBmrTemplate(req: Request, res: Response, next: NextF
       throw new AppError(400, 'INVALID_STATE', 'Archived templates cannot be edited. Restore it first.');
     }
     const body = req.body as z.infer<typeof updateBmrTemplateSchema>;
+    const previousDocument = JSON.parse(JSON.stringify(template.document ?? {}));
     const oldState = {
       name: template.name,
       docId: template.docId,
@@ -370,6 +367,19 @@ export async function updateBmrTemplate(req: Request, res: Response, next: NextF
     );
     template.draftVersionId = version._id as Types.ObjectId;
     await template.save();
+    const propagatedBatches = await propagateBmrTemplateToActiveBatches(
+      template,
+      template.document,
+      {
+        templateName: template.name,
+        version: template.version,
+        revisionNo: template.revisionNo,
+        issueNo: template.issueNo,
+        docId: template.docId,
+        effectiveDate: template.effectiveDate,
+      },
+      previousDocument,
+    );
 
     await writeAudit({
       actor: req.user,
@@ -386,6 +396,7 @@ export async function updateBmrTemplate(req: Request, res: Response, next: NextF
         revisionNo: template.revisionNo,
         version: template.version,
         changeNote: body.changeNote,
+        propagatedBatches,
       },
       reason: body.changeNote,
       req,
@@ -730,6 +741,18 @@ export async function publishBmrTemplate(req: Request, res: Response, next: Next
     template.approvedVersionId = undefined;
     template.updatedBy = new Types.ObjectId(req.user!.id);
     await template.save();
+    const propagatedBatches = await propagateBmrTemplateToActiveBatches(
+      template,
+      version.document ?? template.document,
+      {
+        templateName: template.name,
+        version: version.version,
+        revisionNo: version.revisionNo ?? template.revisionNo,
+        issueNo,
+        docId: version.docId ?? template.docId,
+        effectiveDate,
+      },
+    );
 
     await BMRTemplateApproval.create({
       templateId: template._id,
