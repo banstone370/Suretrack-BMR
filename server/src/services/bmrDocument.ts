@@ -400,6 +400,14 @@ export function normalizeTableProps(props: Record<string, any>): Record<string, 
   out.minRowHeight = asNumber(props.minRowHeight, 20, 8, 200);
   out.repeatHeader = props.repeatHeader !== false;
   out.showRowNumbers = props.showRowNumbers === true;
+  out.rowNumberLabel = asString(props.rowNumberLabel, 80) || '#';
+  out.rowNumberFormat = ['plain', 'padded', 'paddedDot'].includes(props.rowNumberFormat)
+    ? props.rowNumberFormat
+    : 'plain';
+  out.rowNumberWidth = asNumber(props.rowNumberWidth, 5, 2, 30);
+  out.rowNumberStart = Math.round(asNumber(props.rowNumberStart, 0, 0, 1000));
+  out.rowsFromColumn = asString(props.rowsFromColumn, 120);
+  out.lockRows = props.lockRows === true;
   out.repeatable = props.repeatable !== false;
   out.dataSource = asString(props.dataSource, 200) || 'manual';
   out.headerStyle = {
@@ -1072,6 +1080,12 @@ function cellDisplay(value: unknown, col: ResolvedTableColumn): { text: string; 
  * Resolve table columns and rows from either the manual batch data or a
  * dynamic context binding (arrays of objects from stage/process data).
  */
+function formatRowNumber(value: number, format: string): string {
+  if (format === 'paddedDot') return `${String(value).padStart(2, '0')}.`;
+  if (format === 'padded') return String(value).padStart(2, '0');
+  return String(value);
+}
+
 export function resolveTable(
   el: Record<string, any>,
   ctx: Record<string, any>,
@@ -1080,7 +1094,16 @@ export function resolveTable(
   const props = normalizeTableProps(el.props ?? {}) as Record<string, any>;
   const columns: ResolvedTableColumn[] = [];
   if (props.showRowNumbers) {
-    columns.push({ id: '__rownum', key: '__rownum', label: '#', type: 'rownum', width: 5, align: 'center', options: [], isRowNumber: true });
+    columns.push({
+      id: '__rownum',
+      key: '__rownum',
+      label: String(props.rowNumberLabel || '#'),
+      type: 'rownum',
+      width: Number(props.rowNumberWidth) || 5,
+      align: 'center',
+      options: [],
+      isRowNumber: true,
+    });
   }
   for (const c of props.columns as Array<Record<string, any>>) {
     columns.push({
@@ -1121,7 +1144,8 @@ export function resolveTable(
     const cells: ResolvedTableCell[] = [];
     for (const col of columns) {
       if (col.isRowNumber) {
-        cells.push({ text: String(index + 1), checked: false, raw: index + 1 });
+        const number = index + 1 + (Number(props.rowNumberStart) || 0);
+        cells.push({ text: formatRowNumber(number, String(props.rowNumberFormat)), checked: false, raw: number });
         continue;
       }
       const colDef = colByKey.get(col.key) ?? {};
@@ -1181,6 +1205,29 @@ export function resolveTable(
   }
   if (!fromAutoSource && manualRows && manualRows.length > 0) {
     rows = manualRows.map((row, i) => buildRow(row && typeof row === 'object' ? row : {}, i));
+  }
+  // "Add rows based on a column": one row per configured value/option of the
+  // chosen column. This keeps controlled tables (for example a fixed process
+  // or test list) complete even before the batch user adds any row.
+  if (!fromAutoSource && rows.length === 0 && props.rowsFromColumn) {
+    const colDef =
+      colByKey.get(String(props.rowsFromColumn)) ??
+      (props.columns as Array<Record<string, any>>).find(
+        (c) => String(c.label ?? '') === String(props.rowsFromColumn),
+      );
+    if (colDef) {
+      const values: string[] = Array.isArray(colDef.options) && colDef.options.length > 0
+        ? colDef.options.map(String)
+        : String(colDef.defaultValue ?? '')
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+      if (values.length > 0) {
+        rows = values.map((value, i) =>
+          buildRow({ [String(colDef.key ?? colDef.id)]: value }, i),
+        );
+      }
+    }
   }
   if (!fromAutoSource && rows.length === 0) {
     rows = Array.from({ length: Math.max(0, Number(props.rows) || 0) }, (_, i) =>

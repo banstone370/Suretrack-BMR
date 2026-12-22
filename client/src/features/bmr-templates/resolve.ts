@@ -356,7 +356,16 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
   const colsRaw: Array<Record<string, any>> = Array.isArray(p.columns) ? p.columns : [];
   const columns: ResolvedColumn[] = [];
   if (p.showRowNumbers) {
-    columns.push({ id: '__rownum', key: '__rownum', label: '#', type: 'rownum', width: 5, align: 'center', options: [], isRowNumber: true });
+    columns.push({
+      id: '__rownum',
+      key: '__rownum',
+      label: String(p.rowNumberLabel || '#'),
+      type: 'rownum',
+      width: Number(p.rowNumberWidth) || 5,
+      align: 'center',
+      options: [],
+      isRowNumber: true,
+    });
   }
   for (const c of colsRaw) {
     columns.push({
@@ -393,7 +402,10 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
     const cells: ResolvedCell[] = [];
     for (const col of columns) {
       if (col.isRowNumber) {
-        cells.push({ text: String(index + 1), checked: false, raw: index + 1 });
+        const number = index + 1 + (Number(p.rowNumberStart) || 0);
+        const format = String(p.rowNumberFormat || 'plain');
+        const text = format === 'paddedDot' ? `${String(number).padStart(2, '0')}.` : format === 'padded' ? String(number).padStart(2, '0') : String(number);
+        cells.push({ text, checked: false, raw: number });
         continue;
       }
       const def = colDefs.get(col.key) ?? {};
@@ -443,7 +455,26 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
     }
   }
   if (!fromAuto) {
-    rows = Array.from({ length: Math.max(0, Number(p.rows) || 0) }, (_, i) => buildRow(null, i));
+    if (p.rowsFromColumn) {
+      const colDef =
+        colDefs.get(String(p.rowsFromColumn)) ??
+        colsRaw.find((c) => String(c.label ?? '') === String(p.rowsFromColumn));
+      if (colDef) {
+        const values: string[] =
+          Array.isArray(colDef.options) && colDef.options.length > 0
+            ? colDef.options.map(String)
+            : String(colDef.defaultValue ?? '')
+                .split(/\r?\n/)
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+        if (values.length > 0) {
+          rows = values.map((value, i) => buildRow({ [String(colDef.key ?? colDef.id)]: value }, i));
+        }
+      }
+    }
+    if (rows.length === 0) {
+      rows = Array.from({ length: Math.max(0, Number(p.rows) || 0) }, (_, i) => buildRow(null, i));
+    }
   }
   return { columns, rows, headerMerges, merges, fromAuto };
 }

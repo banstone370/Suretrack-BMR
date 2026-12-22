@@ -1165,10 +1165,28 @@ export class BmrDocumentRenderer {
     const type = String(el.type);
     const binding = typeof props.binding === 'string' ? props.binding.trim() : '';
     const items: Array<{ src: string; caption: string; description?: string; timestamp?: string }> = [];
+    // Batch users can upload/replace an image for this element while performing
+    // the section stage; the uploaded asset takes precedence over the template src.
+    const uploadedRaw = el?.id ? this.data?.[el.id] : undefined;
+    const uploadedSrc =
+      typeof uploadedRaw === 'string'
+        ? uploadedRaw.trim()
+        : uploadedRaw && typeof uploadedRaw === 'object'
+          ? String((uploadedRaw as Record<string, any>).url ?? (uploadedRaw as Record<string, any>).src ?? '').trim()
+          : '';
     if (type === 'imageGallery' && Array.isArray(props.images) && props.images.length > 0) {
       for (const img of props.images) {
         if (img && (img.src || img.caption)) items.push({ src: String(img.src ?? ''), caption: String(img.caption ?? ''), description: img.description ? String(img.description) : undefined });
       }
+      return items;
+    }
+    if (uploadedSrc) {
+      items.push({
+        src: uploadedSrc,
+        caption: String(props.caption ?? ''),
+        description: props.description ? String(props.description) : undefined,
+        timestamp: props.timestamp ? String(props.timestamp) : undefined,
+      });
       return items;
     }
     const directSrc = typeof props.src === 'string' ? props.src.trim() : '';

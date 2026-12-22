@@ -9,13 +9,13 @@ import { api } from '../../lib/api';
 import { formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchDetail } from '../../types';
 import { useAuth } from '../auth/AuthContext';
-import { BatchBmrPanel } from './BatchBmrPanel';
+import { TemplateStageForm } from './TemplateStageForm';
 
 const LOCKED_STATUSES = new Set(['RELEASED', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED']);
 
 export function TemplateStagePage() {
   const { batchId, sectionId } = useParams();
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const [sigOpen, setSigOpen] = useState(false);
   const [msg, setMsg] = useState('');
@@ -105,9 +105,11 @@ export function TemplateStagePage() {
   }
 
   const locked = LOCKED_STATUSES.has(b.status);
-  const canEdit =
-    !locked && (hasPermission('batches:edit_production') || hasPermission('products:manage'));
   const isComplete = stage.state === 'complete';
+  const isAssigned = stage.doneByUserId === user?.id || stage.checkedByUserId === user?.id;
+  const canEdit =
+    !locked && (hasPermission('batches:edit_production') || hasPermission('products:manage') || isAssigned);
+  const signaturesReady = Boolean(stage.doneBy && stage.checkedBy);
 
   return (
     <StageShell
@@ -150,6 +152,11 @@ export function TemplateStagePage() {
                   setErr('');
                   setSigOpen(true);
                 }}
+                title={
+                  signaturesReady
+                    ? 'Complete stage'
+                    : 'Both Done By and Checked By signatures are required (or an administrator can sign both on completion).'
+                }
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-2 text-xs font-semibold text-white hover:bg-accent-700"
               >
                 <CheckCircle2 size={13} /> Complete stage
@@ -182,7 +189,7 @@ export function TemplateStagePage() {
         {err && <p className="mt-3 text-xs text-rose-600">{err}</p>}
       </section>
 
-      <BatchBmrPanel key={`${b.id}:${sectionId}`} batch={b} sectionId={sectionId} />
+      <TemplateStageForm key={`${b.id}:${sectionId}`} batch={b} sectionId={sectionId!} stage={stage} locked={locked} />
 
       <ElectronicSignature
         open={sigOpen}

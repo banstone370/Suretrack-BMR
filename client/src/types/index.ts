@@ -138,6 +138,10 @@ export interface ProcessStage extends TimelineItem {
   completedByName?: string;
   completedByRole?: string;
   signature?: Record<string, unknown>;
+  doneByUserId?: string;
+  checkedByUserId?: string;
+  doneBy?: Record<string, unknown>;
+  checkedBy?: Record<string, unknown>;
 }
 
 export interface BatchListItem {

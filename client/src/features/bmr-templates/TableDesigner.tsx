@@ -137,17 +137,37 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
           “manual” renders blank rows for batch-time entry. A binding path auto-fills rows from stage/process data.
         </p>
       </Field>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="Blank rows (manual)">
-          <input
-            type="number"
-            min={0}
-            max={400}
-            className={inputCls}
-            value={props.rows ?? 4}
-            onChange={(e) => onChange({ rows: Math.max(0, Math.min(400, Number(e.target.value) || 0)) })}
-          />
-        </Field>
+      <div className="rounded-lg border border-line bg-surface/60 p-2.5 space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Add rows from column">
+            <select
+              className={inputCls}
+              value={props.rowsFromColumn ?? ''}
+              onChange={(e) => onChange({ rowsFromColumn: e.target.value })}
+            >
+              <option value="">None — use blank rows</option>
+              {columns.map((c) => (
+                <option key={c.id ?? c.key} value={c.key ?? c.id}>
+                  {c.label || c.key}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Blank rows (manual)">
+            <input
+              type="number"
+              min={0}
+              max={400}
+              className={inputCls}
+              value={props.rows ?? 4}
+              onChange={(e) => onChange({ rows: Math.max(0, Math.min(400, Number(e.target.value) || 0)) })}
+            />
+          </Field>
+        </div>
+        <p className="text-[10px] text-muted">
+          Choosing a column adds one row per option / default-value line of that column (for fixed process or test lists).
+          Leave as None to start with the blank-row count instead.
+        </p>
         <Field label="Min row height (pt)">
           <input
             type="number"
@@ -166,13 +186,49 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
         </label>
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={props.showRowNumbers === true} onChange={(e) => onChange({ showRowNumbers: e.target.checked })} />
-          Row numbers column
+          Auto Sr. No. column
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={props.lockRows === true} onChange={(e) => onChange({ lockRows: e.target.checked })} />
+          Lock row count in batch
         </label>
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={props.repeatable !== false} onChange={(e) => onChange({ repeatable: e.target.checked })} />
           Repeatable records
         </label>
       </div>
+      {props.showRowNumbers === true && (
+        <div className="grid grid-cols-3 gap-2">
+          <Field label="Sr. column label">
+            <input
+              className={inputCls}
+              value={props.rowNumberLabel ?? '#'}
+              onChange={(e) => onChange({ rowNumberLabel: e.target.value })}
+            />
+          </Field>
+          <Field label="Number format">
+            <select
+              className={inputCls}
+              value={props.rowNumberFormat ?? 'plain'}
+              onChange={(e) => onChange({ rowNumberFormat: e.target.value })}
+            >
+              <option value="plain">1, 2, 3</option>
+              <option value="padded">01, 02, 03</option>
+              <option value="paddedDot">01., 02., 03.</option>
+            </select>
+          </Field>
+          <Field label="Sr. column width (%)">
+            <input
+              type="number"
+              min={2}
+              max={30}
+              className={inputCls}
+              value={props.rowNumberWidth ?? 5}
+              onChange={(e) => onChange({ rowNumberWidth: Math.max(2, Math.min(30, Number(e.target.value) || 5)) })}
+            />
+          </Field>
+        </div>
+      )}
 
       {/* Header & borders */}
       <div className="rounded-lg border border-line p-2.5 space-y-2">

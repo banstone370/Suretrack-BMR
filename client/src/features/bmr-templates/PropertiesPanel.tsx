@@ -569,7 +569,8 @@ function ElementProperties({ element, readOnly, onChangeElement, onUploadImage }
         {type === 'table' && (
           <div className="space-y-3">
             <div className="rounded-md border border-line bg-surface/60 p-2 text-[10px] text-muted">
-              Design the table below. Use the canvas to preview sample/auto data. Manual rows can be filled per batch in the batch record screen.
+              Design the table below. Use the canvas to preview sample/auto data. Fill table rows inside each batch
+              process stage; enable the auto Sr. No. column or generate rows from a column as needed.
             </div>
             <TableDesigner props={p} onChange={(patch) => wrapPatch(patch)} />
           </div>

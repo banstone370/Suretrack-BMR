@@ -87,8 +87,26 @@ router.get(
 );
 router.put(
   '/:batchId/template-stages/:sectionId',
-  requirePermission('batches:edit_production', 'products:manage'),
+  // Assigned section signers may also complete/save their stage; the controller
+  // enforces the per-section authorization (admin, production editor or assignee).
+  requirePermission('batches:view_all'),
   templateStageController.updateTemplateStage,
+);
+router.put(
+  '/:batchId/template-stages/:sectionId/assign',
+  requirePermission('products:manage'),
+  templateStageController.assignTemplateStage,
+);
+router.post(
+  '/:batchId/template-stages/:sectionId/sign',
+  requirePermission('batches:view_all'),
+  templateStageController.signTemplateStage,
+);
+router.post(
+  '/:batchId/template-stages/:sectionId/images/:elementId',
+  requirePermission('batches:view_all'),
+  templateStageController.uploadStageImage.single('file'),
+  templateStageController.uploadTemplateStageImage,
 );
 
 router.use('/:batchId', stageRoutes);

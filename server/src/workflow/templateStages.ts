@@ -16,6 +16,10 @@ export interface ProcessStageView extends TemplateStageInfo {
   completedByName?: string;
   completedByRole?: string;
   signature?: Record<string, unknown>;
+  doneByUserId?: string;
+  checkedByUserId?: string;
+  doneBy?: Record<string, unknown>;
+  checkedBy?: Record<string, unknown>;
 }
 
 interface TemplateSnapshotLike {
@@ -78,6 +82,9 @@ export function templateWorkflow(batch: IBatch): {
     const sig = (rec.signature && typeof rec.signature === 'object'
       ? rec.signature
       : {}) as Record<string, unknown>;
+    const doneBy = rec.doneBy && typeof rec.doneBy === 'object' ? (rec.doneBy as Record<string, unknown>) : undefined;
+    const checkedBy =
+      rec.checkedBy && typeof rec.checkedBy === 'object' ? (rec.checkedBy as Record<string, unknown>) : undefined;
     return {
       ...section,
       label: section.title,
@@ -87,6 +94,10 @@ export function templateWorkflow(batch: IBatch): {
       ...(sig.name ? { completedByName: String(sig.name) } : {}),
       ...(sig.role ? { completedByRole: String(sig.role) } : {}),
       ...(rec.signature ? { signature: sig } : {}),
+      ...(rec.doneByUserId ? { doneByUserId: String(rec.doneByUserId) } : {}),
+      ...(rec.checkedByUserId ? { checkedByUserId: String(rec.checkedByUserId) } : {}),
+      ...(doneBy ? { doneBy } : {}),
+      ...(checkedBy ? { checkedBy } : {}),
     };
   });
   const completed = processStages.filter((s) => s.state === 'complete').length;

@@ -75,12 +75,18 @@ function fieldEl(id: string, type: string, label: string, extra: Record<string, 
   });
 }
 
-function signatureEl(id: string, label: string, extra: Record<string, any> = {}): El {
+function signatureEl(
+  id: string,
+  label: string,
+  extra: Record<string, any> = {},
+  signatureRole?: 'DONE_BY' | 'CHECKED_BY',
+): El {
   return el(id, 'signature', {
     label,
     width: 100,
     showStatement: false,
     margin: 0,
+    ...(signatureRole ? { signatureRole } : {}),
     ...extra,
   });
 }
@@ -111,9 +117,18 @@ function tableEl(
     cellPadding?: number;
     title?: string;
     width?: number;
+    rowsFromColumn?: string;
+    lockRows?: boolean;
   },
 ): El {
-  const columns = cols.map(([key, label, width, type = 'text', align = 'left', defaultValue = '']) => ({
+  // The source PDF's first "Sr. No." column is reproduced by the automatic
+  // row-number column (with its number format), so only real data columns are
+  // authored here. The width of the removed Sr. No. column is carried over.
+  const srCol = cols.find((c) => c[0] === 'sr_no');
+  const rowNumberWidth = srCol ? srCol[2] : 6;
+  const rowNumberFormat = srCol && String(srCol[5] ?? '').includes('.') ? 'paddedDot' : 'plain';
+  const dataCols = cols.filter((c) => c[0] !== 'sr_no');
+  const columns = dataCols.map(([key, label, width, type = 'text', align = 'left', defaultValue = '']) => ({
     id: `${id}__${key}`,
     key,
     label,
@@ -133,7 +148,17 @@ function tableEl(
     dataSource: 'manual',
     rows: opts.rows,
     repeatable: true,
-    showRowNumbers: false,
+    showRowNumbers: Boolean(srCol),
+    ...(srCol
+      ? {
+          rowNumberLabel: 'Sr. No.',
+          rowNumberFormat,
+          rowNumberWidth,
+          rowNumberStart: 0,
+        }
+      : {}),
+    rowsFromColumn: opts.rowsFromColumn ?? '',
+    lockRows: opts.lockRows === true,
     repeatHeader: true,
     headerStyle: {
       bg: '#eef2f5',
@@ -158,11 +183,11 @@ function approvalBlock(prefix: string): El {
   return columnsEl(`${prefix}_approval`, [50, 50], 0, 5, [
     {
       key: 'engg',
-      elements: [signatureEl(`${prefix}_engg_sig`, 'Production Engg')],
+      elements: [signatureEl(`${prefix}_engg_sig`, 'Production Engg', {}, 'DONE_BY')],
     },
     {
       key: 'qa',
-      elements: [signatureEl(`${prefix}_qa_sig`, 'Quality Analysis')],
+      elements: [signatureEl(`${prefix}_qa_sig`, 'Quality Analysis', {}, 'CHECKED_BY')],
     },
   ]);
 }
@@ -172,11 +197,11 @@ function lineClearanceBlock(prefix: string): El {
   return columnsEl(`${prefix}_clearance`, [50, 50], 10, 4, [
     {
       key: 'checked',
-      elements: [signatureEl(`${prefix}_checked_sig`, 'Checked by')],
+      elements: [signatureEl(`${prefix}_checked_sig`, 'Checked by', {}, 'DONE_BY')],
     },
     {
       key: 'verified',
-      elements: [signatureEl(`${prefix}_verified_sig`, 'Verified by')],
+      elements: [signatureEl(`${prefix}_verified_sig`, 'Verified by', {}, 'CHECKED_BY')],
     },
   ]);
 }
@@ -302,13 +327,13 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         ['end_time', 'END TIME', 9, 'time', 'center'],
         ['done_by', 'DONE BY', 10],
       ],
-      { rows: 1, minRowHeight: 28 },
+      { rows: 1, rowsFromColumn: 'process', lockRows: true, minRowHeight: 28 },
     ),
     approvalBlock('mfg'),
     el('mfg_page_break', 'pageBreak'),
     fieldEl('mfg_total_manufactured', 'text', 'Total quantity manufactured'),
     fieldEl('mfg_total_rejected', 'text', 'Total quantity rejected during manufacturing process.'),
-    signatureEl('mfg_verified_by', 'Verified by', { width: 62, margin: 2 }),
+    signatureEl('mfg_verified_by', 'Verified by', { width: 62, margin: 2 }, 'CHECKED_BY'),
   ]);
 
   const inprocessQc = section('sec_inprocess_quality_checking', 'INPROCESS QUALITY CHECKING', [
@@ -321,12 +346,12 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         ['observation', 'OBSERVATION / NOTE:', 27],
         ['done_by', 'DONE BY', 16],
       ],
-      { rows: 1, minRowHeight: 34 },
+      { rows: 1, rowsFromColumn: 'process', lockRows: true, minRowHeight: 34 },
     ),
     fieldEl('ipqc_total_inspected', 'text', 'Total quantity inspected'),
     fieldEl('ipqc_total_rejected', 'text', 'Total quantity rejected during quality checking process.'),
     fieldEl('ipqc_total_good', 'text', 'Total good quantity'),
-    signatureEl('ipqc_verified_by', 'Verified by', { width: 62, margin: 2 }),
+    signatureEl('ipqc_verified_by', 'Verified by', { width: 62, margin: 2 }, 'CHECKED_BY'),
   ]);
 
   const packing = section('sec_packing_record', 'PACKING RECORD', [
@@ -485,7 +510,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
           fieldEl('lab_labels_printed_by', 'text', 'LABELS PRINTED BY'),
           fieldEl('lab_no_devices_labelled', 'number', 'NO. OF DEVICES LABELLED'),
           fieldEl('lab_done_on', 'date', 'DONE ON'),
-          signatureEl('lab_checked_by', 'Checked by', { width: 74, margin: 2 }),
+          signatureEl('lab_checked_by', 'Checked by', { width: 74, margin: 2 }, 'CHECKED_BY'),
         ],
       },
       {
@@ -494,7 +519,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
           fieldEl('lab_no_labels_printed', 'number', 'NO. OF LABELS PRINTED'),
           fieldEl('lab_no_labels_destroyed', 'text', 'NO. OF LABELS DESTROYED'),
           el('lab_activity_spacer', 'spacer', { height: 24 }),
-          signatureEl('lab_verified_by', 'Verified by', { width: 74, margin: 2 }),
+          signatureEl('lab_verified_by', 'Verified by', { width: 74, margin: 2 }, 'CHECKED_BY'),
         ],
       },
     ]),
@@ -515,7 +540,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         elements: [
           fieldEl('st_sample_quantity', 'text', 'SAMPLE QUANTITY'),
           fieldEl('st_report_no', 'text', 'REPORT NO'),
-          signatureEl('st_checked_by', 'CHECKED BY', { width: 74, margin: 2 }),
+          signatureEl('st_checked_by', 'CHECKED BY', { width: 74, margin: 2 }, 'CHECKED_BY'),
         ],
       },
     ]),
@@ -536,7 +561,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         elements: [
           fieldEl('bet_sample_quantity', 'text', 'SAMPLE QUANTITY'),
           fieldEl('bet_report_no', 'text', 'REPORT NO'),
-          signatureEl('bet_checked_by', 'CHECKED BY', { width: 74, margin: 2 }),
+          signatureEl('bet_checked_by', 'CHECKED BY', { width: 74, margin: 2 }, 'CHECKED_BY'),
         ],
       },
     ]),
@@ -548,14 +573,14 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         key: 'left',
         elements: [
           fieldEl('cs_sample_retained', 'yesno', 'SAMPLE RETAINED'),
-          signatureEl('cs_done_by', 'DONE BY', { width: 74, margin: 2 }),
+          signatureEl('cs_done_by', 'DONE BY', { width: 74, margin: 2 }, 'DONE_BY'),
         ],
       },
       {
         key: 'right',
         elements: [
           fieldEl('cs_sample_quantity', 'text', 'SAMPLE QUANTITY'),
-          signatureEl('cs_checked_by', 'CHECKED BY', { width: 74, margin: 2 }),
+          signatureEl('cs_checked_by', 'CHECKED BY', { width: 74, margin: 2 }, 'CHECKED_BY'),
         ],
       },
     ]),
@@ -869,10 +894,96 @@ async function createAndPublishExactTemplate(actor: AuthUser, adminId?: Types.Ob
   return template;
 }
 
+function collectDocElements(elements: any[] | undefined, out: any[]) {
+  for (const el of elements ?? []) {
+    if (!el || typeof el !== 'object') continue;
+    out.push(el);
+    if (el.type === 'columns') {
+      for (const col of el.columns ?? []) collectDocElements(col.elements, out);
+    } else if (el.type === 'container') collectDocElements(el.elements, out);
+  }
+}
+
+/** Version 1 authored Sr. No. as a data column; version 2 uses the automatic row-number column. */
+function documentNeedsAutoSrNoUpgrade(document: Record<string, any> | undefined): boolean {
+  if (!document) return true;
+  const elements: any[] = [];
+  for (const section of Array.isArray(document.sections) ? document.sections : []) {
+    collectDocElements(section?.elements, elements);
+  }
+  const tables = elements.filter((el) => el.type === 'table');
+  if (tables.length === 0) return false;
+  return tables.some(
+    (table) =>
+      Array.isArray(table.props?.columns) &&
+      table.props.columns.some((c: any) => String(c?.key ?? '') === 'sr_no') &&
+      table.props?.showRowNumbers !== true,
+  );
+}
+
+async function upgradePublishedTemplateInPlace(
+  template: IBMRTemplate,
+  actor: AuthUser,
+  adminId: Types.ObjectId | undefined,
+): Promise<boolean> {
+  if (template.status !== 'PUBLISHED') return false;
+  const document = buildIntroducerNeedleBmrDocument();
+  if (!documentNeedsAutoSrNoUpgrade(template.document)) return false;
+
+  // Supersede the old published snapshot and create a new published snapshot
+  // with the upgraded document. Existing batches keep their captured snapshot.
+  const nextVersion = (template.version ?? 0) + 1;
+  await BMRTemplateVersion.updateMany(
+    { templateId: template._id, status: 'PUBLISHED' },
+    { $set: { status: 'SUPERSEDED' } },
+  );
+  const version = await BMRTemplateVersion.create({
+    templateId: template._id,
+    version: nextVersion,
+    revisionNo: template.revisionNo,
+    issueNo: template.issueNo,
+    docId: template.docId,
+    effectiveDate: template.effectiveDate,
+    status: 'PUBLISHED',
+    name: template.name,
+    document: JSON.parse(JSON.stringify(document)),
+    changeNote: 'Automatic Sr. No. table columns, rows-from-column defaults and section signature roles',
+    createdBy: adminId,
+    createdByName: actor.name,
+    publishedBy: adminId,
+    publishedAt: new Date(),
+  });
+  template.document = document;
+  template.version = nextVersion;
+  template.publishedVersionId = version._id as Types.ObjectId;
+  template.approvedVersionId = undefined;
+  template.updatedBy = adminId;
+  template.markModified('document');
+  await template.save();
+  await writeAudit({
+    actor,
+    action: 'UPGRADE_BMR_TEMPLATE',
+    entityType: 'BMRTemplate',
+    entityId: template.id,
+    oldValue: { version: nextVersion - 1 },
+    newValue: {
+      version: nextVersion,
+      change: 'auto Sr. No. columns + signature roles',
+      docId: template.docId,
+      issueNo: template.issueNo,
+      revisionNo: template.revisionNo,
+    },
+    reason: 'Idempotent Introducer Needle template enhancement',
+  });
+  console.log(`Upgraded published BMR template "${template.name}" to version ${nextVersion}`);
+  return true;
+}
+
 /**
  * Idempotent boot seed:
  * - ensures the embedded product-label asset exists;
  * - creates + publishes the exact Introducer Needle BMR only when missing;
+ * - upgrades the published exact template in place for auto Sr. No. tables;
  * - assigns it to INTRODUCER NEEDLE when that product has no controlled template yet.
  */
 export async function ensureIntroducerNeedleBmrTemplate(): Promise<{
@@ -902,6 +1013,8 @@ export async function ensureIntroducerNeedleBmrTemplate(): Promise<{
     template = await createAndPublishExactTemplate(actor, adminId);
     created = true;
     console.log(`Created and published BMR template: ${template.name} (${template.docId})`);
+  } else {
+    await upgradePublishedTemplateInPlace(template, actor, adminId);
   }
 
   const product =
