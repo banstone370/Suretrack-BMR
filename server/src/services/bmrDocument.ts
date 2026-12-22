@@ -7,6 +7,11 @@
  * same schema is rendered by the visual editor (canvas preview) and the
  * server-side PDF engine.
  */
+import {
+  legacyAssigneesFromRoles,
+  legacySignatureModeFromRoles,
+  normalizeSignRoles,
+} from './bmrSignRoles.js';
 
 export const ELEMENT_TYPES = [
   // Text
@@ -499,13 +504,17 @@ export function normalizeSignatureMode(value: unknown): 'DONE_BY' | 'CHECKED_BY'
 
 export function normalizeSection(raw: unknown, index: number): Record<string, any> {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
+  const signRoles = normalizeSignRoles(src);
+  const signatureMode = legacySignatureModeFromRoles(signRoles);
+  const legacyAssignees = legacyAssigneesFromRoles(signRoles);
   return {
     id: asString(src.id, 80) || makeId('sec'),
     key: asString(src.key, 80),
     title: asString(src.title, 200) || `Section ${index + 1}`,
-    signatureMode: normalizeSignatureMode(src.signatureMode),
-    doneByUserId: asString(src.doneByUserId, 80),
-    checkedByUserId: asString(src.checkedByUserId, 80),
+    signatureMode,
+    signRoles,
+    doneByUserId: legacyAssignees.doneByUserId,
+    checkedByUserId: legacyAssignees.checkedByUserId,
     hidden: src.hidden === true,
     pageBreakBefore: src.pageBreakBefore === true,
     instructions: asString(src.instructions, 4000),
@@ -574,6 +583,12 @@ export function normalizeDocument(input: unknown, fallbackName = 'BMR Template')
       showPageNumbers: footer.showPageNumbers !== false,
       pageNumberFormat: asString(footer.pageNumberFormat, 100) || 'Page {page} of {pages}',
       height: asNumber(footer.height, 12, 8, 30),
+      // Optional fixed page-bottom sign-off band (e.g. PRODUCTION ENGG | QUALITY ANALYSIS).
+      signoffEnabled: footer.signoffEnabled === true,
+      signoffLabels: Array.isArray(footer.signoffLabels)
+        ? footer.signoffLabels.slice(0, 4).map((l: unknown) => asString(l, 80)).filter(Boolean)
+        : ['PRODUCTION ENGG', 'QUALITY ANALYSIS'],
+      signoffHeight: asNumber(footer.signoffHeight, 20, 10, 60),
     },
     sections: Array.isArray(src.sections) ? src.sections.slice(0, 300).map((s: unknown, i: number) => normalizeSection(s, i)) : [],
   };

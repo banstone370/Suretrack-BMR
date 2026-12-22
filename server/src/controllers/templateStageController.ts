@@ -12,13 +12,13 @@ import { writeAudit } from '../audit/auditLogger.js';
 import { batchProgressPercent, buildTimeline } from '../workflow/batchStateMachine.js';
 import { makeSignature } from '../workflow/stageConfig.js';
 import {
-  normalizeSignatureMode,
-  requiredSignatureRoles,
   templateWorkflow,
   templateSectionsForBatch,
-  type TemplateSignatureMode,
+  resolveRoleAssignment,
+  resolveRoleSignature,
 } from '../workflow/templateStages.js';
 import { isBlank, resolveTable } from '../services/bmrDocument.js';
+import { defaultSignRoleLabel, type SignRoleDef } from '../services/bmrSignRoles.js';
 import { hasPermission } from '../workflow/permissions.js';
 import { verifyPassword } from '../utils/authTokens.js';
 import { AppError, ok } from '../utils/errors.js';
@@ -46,7 +46,6 @@ const SIGNATURE_TYPES = new Set<string>([
 
 const IMAGE_TYPES = new Set<string>(['image', 'imageCaption', 'productLabel']);
 
-type SignatureRole = 'DONE_BY' | 'CHECKED_BY';
 type AnyEl = Record<string, any>;
 
 if (!fs.existsSync(BMR_ASSET_ROOT)) {
@@ -139,12 +138,39 @@ function sectionElements(batch: IBatch, sectionId: string): AnyEl[] {
   return out;
 }
 
-function signatureRoleOf(el: AnyEl): SignatureRole {
-  const explicit = String(el?.props?.signatureRole ?? '').toUpperCase();
-  if (explicit === 'DONE_BY' || explicit === 'CHECKED_BY') return explicit;
+function normalizeRoleText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function roleLabelOf(section: { signRoles?: SignRoleDef[] }, roleId: string): string {
+  return section.signRoles?.find((r) => r.id === roleId)?.label || defaultSignRoleLabel(roleId);
+}
+
+/** Resolve which configured sign-off role a signature element belongs to. */
+function signatureRoleOf(el: AnyEl, roles: SignRoleDef[]): string | null {
+  const explicit = String(el?.props?.signatureRole ?? '').trim().toUpperCase();
   const label = String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
-  if (/check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) return 'CHECKED_BY';
-  return 'DONE_BY';
+  const norm = normalizeRoleText(label);
+  // An explicitly configured custom sign-off role whose label matches the
+  // element takes precedence over the legacy built-in signatureRole mapping.
+  if (norm) {
+    const customMatch = roles.find(
+      (r) => r.id !== 'DONE_BY' && r.id !== 'CHECKED_BY' && normalizeRoleText(r.label) === norm,
+    );
+    if (customMatch) return customMatch.id;
+  }
+  if (explicit && roles.some((r) => r.id === explicit)) return explicit;
+  if (!norm) return null;
+  const exact = roles.find((r) => normalizeRoleText(r.label) === norm);
+  if (exact) return exact.id;
+  const idMatch = roles.find((r) => normalizeRoleText(r.id.replace(/^ROLE_/, '')) === norm);
+  if (idMatch) return idMatch.id;
+  // Legacy fallback for templates saved before roles were configurable.
+  if (roles.some((r) => r.id === 'CHECKED_BY') && /check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) {
+    return 'CHECKED_BY';
+  }
+  if (roles.some((r) => r.id === 'DONE_BY') && /done/i.test(label)) return 'DONE_BY';
+  return null;
 }
 
 function isAdmin(user: AuthUser) {
@@ -155,62 +181,93 @@ function isStageRecordComplete(current: Record<string, any>) {
   return String(current.lockState ?? 'OPEN') === 'COMPLETE';
 }
 
-function roleKey(role: SignatureRole): 'doneBy' | 'checkedBy' {
-  return role === 'DONE_BY' ? 'doneBy' : 'checkedBy';
+function legacyAssignmentKey(roleId: string): 'doneByUserId' | 'checkedByUserId' | '' {
+  if (roleId === 'DONE_BY') return 'doneByUserId';
+  if (roleId === 'CHECKED_BY') return 'checkedByUserId';
+  return '';
 }
 
-function assignmentKey(role: SignatureRole): 'doneByUserId' | 'checkedByUserId' {
-  return role === 'DONE_BY' ? 'doneByUserId' : 'checkedByUserId';
-}
-
-function roleLabel(role: SignatureRole): string {
-  return role === 'DONE_BY' ? 'Done By' : 'Checked By';
+function legacySignatureKey(roleId: string): 'doneBy' | 'checkedBy' | '' {
+  if (roleId === 'DONE_BY') return 'doneBy';
+  if (roleId === 'CHECKED_BY') return 'checkedBy';
+  return '';
 }
 
 function effectiveAssignee(
-  section: { signatureMode?: string; defaultDoneByUserId?: string; defaultCheckedByUserId?: string },
+  section: { signRoles?: SignRoleDef[] },
   current: Record<string, any>,
-  role: SignatureRole,
+  roleId: string,
 ): string {
-  const key = assignmentKey(role);
-  if (current[key] !== undefined && current[key] !== null) return String(current[key] || '');
-  const fallback = role === 'DONE_BY' ? section.defaultDoneByUserId : section.defaultCheckedByUserId;
-  return String(fallback ?? '');
+  const role = section.signRoles?.find((r) => r.id === roleId) ?? { id: roleId, label: roleId };
+  return resolveRoleAssignment(current, role);
 }
 
-/** Entries lock once the final required signer has signed, or after Done By signs pending Checked By review. */
-function isDataLockedForSignatures(mode: TemplateSignatureMode, current: Record<string, any>): boolean {
-  if (mode === 'BOTH' && current.doneBy) return true;
-  const roles = requiredSignatureRoles(mode);
-  const lastRole = roles[roles.length - 1];
-  return Boolean(lastRole && current[roleKey(lastRole)]);
+function setRoleAssignment(current: Record<string, any>, roleId: string, userId: string) {
+  const map =
+    current.signerAssignments && typeof current.signerAssignments === 'object'
+      ? { ...(current.signerAssignments as Record<string, string>) }
+      : {};
+  map[roleId] = userId;
+  current.signerAssignments = map;
+  const legacyKey = legacyAssignmentKey(roleId);
+  if (legacyKey) current[legacyKey] = userId;
+}
+
+function setRoleSignature(current: Record<string, any>, roleId: string, sig: Record<string, any>) {
+  const map =
+    current.roleSignatures && typeof current.roleSignatures === 'object'
+      ? { ...(current.roleSignatures as Record<string, Record<string, any>>) }
+      : {};
+  map[roleId] = sig;
+  current.roleSignatures = map;
+  const legacyKey = legacySignatureKey(roleId);
+  if (legacyKey) current[legacyKey] = sig;
+}
+
+function deleteRoleSignature(current: Record<string, any>, roleId: string) {
+  if (current.roleSignatures && typeof current.roleSignatures === 'object') {
+    const map = { ...(current.roleSignatures as Record<string, Record<string, any>>) };
+    delete map[roleId];
+    if (Object.keys(map).length > 0) current.roleSignatures = map;
+    else delete current.roleSignatures;
+  }
+  const legacyKey = legacySignatureKey(roleId);
+  if (legacyKey) delete current[legacyKey];
+}
+
+function effectiveRoleSignature(current: Record<string, any>, roleId: string): Record<string, any> | undefined {
+  return resolveRoleSignature(current, roleId);
+}
+
+/** Entries lock as soon as any configured role has signed (pending review or final). */
+function isDataLockedForSignatures(roles: SignRoleDef[], current: Record<string, any>): boolean {
+  return roles.some((role) => Boolean(effectiveRoleSignature(current, role.id)));
 }
 
 function canEditStageData(
   user: AuthUser,
-  section: { signatureMode?: string; defaultDoneByUserId?: string; defaultCheckedByUserId?: string },
+  section: { signRoles: SignRoleDef[] },
   current: Record<string, any>,
 ): boolean {
-  if (isDataLockedForSignatures(normalizeSignatureMode(section.signatureMode), current)) return false;
+  if (isDataLockedForSignatures(section.signRoles, current)) return false;
   if (isAdmin(user)) return true;
   if (hasPermission(user.role, 'batches:edit_production')) return true;
-  const firstRole = requiredSignatureRoles(normalizeSignatureMode(section.signatureMode))[0];
+  const firstRole = section.signRoles[0];
+  if (!firstRole) return false;
   const uid = String(user.id);
-  const assigned = effectiveAssignee(section, current, firstRole);
+  const assigned = effectiveAssignee(section, current, firstRole.id);
   return Boolean(assigned && assigned === uid);
 }
 
 function canCompleteStage(
   user: AuthUser,
-  section: { signatureMode?: string; defaultDoneByUserId?: string; defaultCheckedByUserId?: string },
+  section: { signRoles: SignRoleDef[] },
   current: Record<string, any>,
 ): boolean {
   if (isAdmin(user)) return true;
   if (hasPermission(user.role, 'batches:edit_production')) return true;
   const uid = String(user.id);
-  return requiredSignatureRoles(normalizeSignatureMode(section.signatureMode)).some(
-    (role) => effectiveAssignee(section, current, role) === uid,
-  );
+  return section.signRoles.some((role) => effectiveAssignee(section, current, role.id) === uid);
 }
 
 const REQUIRED_FIELD_TYPES = new Set<string>([
@@ -282,31 +339,49 @@ function assertRequiredEntriesComplete(batch: IBatch, sectionId: string, action:
   }
 }
 
-/** Match table columns whose key/label explicitly refers to Done By / Checked By. */
-function columnSignatureRole(col: Record<string, any>): SignatureRole | null {
+/** Match table columns whose key/label explicitly refers to one of the section's roles. */
+function columnSignatureRole(col: Record<string, any>, roles: SignRoleDef[]): string | null {
   const text = `${String(col?.key ?? '')} ${String(col?.label ?? '')}`.toLowerCase();
-  if (/(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(text)) return 'CHECKED_BY';
-  if (/(^|[\s_])done[\s_]+by([\s_]|$)/.test(text)) return 'DONE_BY';
+  for (const role of roles) {
+    const label = normalizeRoleText(role.label);
+    const idText = normalizeRoleText(role.id.replace(/^ROLE_/, ''));
+    const hay = normalizeRoleText(text);
+    if (label && hay.includes(label)) return role.id;
+    if (idText && hay.includes(idText)) return role.id;
+  }
+  // Legacy fallback for the two built-in roles.
+  if (roles.some((r) => r.id === 'CHECKED_BY') && /(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(text)) {
+    return 'CHECKED_BY';
+  }
+  if (roles.some((r) => r.id === 'DONE_BY') && /(^|[\s_])done[\s_]+by([\s_]|$)/.test(text)) {
+    return 'DONE_BY';
+  }
   return null;
 }
 
-function tableSignatureColumns(batch: IBatch, sectionId: string, role: SignatureRole) {
+function tableSignatureColumns(batch: IBatch, sectionId: string, roles: SignRoleDef[], roleId: string) {
   const out: Array<{ tableId: string; columns: Array<Record<string, any>> }> = [];
   for (const el of sectionElements(batch, sectionId)) {
     if (el.type !== 'table') continue;
     const source = String(el.props?.dataSource ?? 'manual').trim() || 'manual';
     if (source !== 'manual') continue;
     const cols = (Array.isArray(el.props?.columns) ? el.props.columns : []).filter(
-      (c: any) => columnSignatureRole(c) === role,
+      (c: any) => columnSignatureRole(c, roles) === roleId,
     );
     if (cols.length > 0) out.push({ tableId: String(el.id), columns: cols });
   }
   return out;
 }
 
-/** Auto-fill the signer's name/designation into matching Done By / Checked By table columns. */
-function applySignatureToSectionTables(batch: IBatch, sectionId: string, role: SignatureRole, sig: Record<string, any>) {
-  const targets = tableSignatureColumns(batch, sectionId, role);
+/** Auto-fill the signer's name/designation into matching table columns for a role. */
+function applySignatureToSectionTables(
+  batch: IBatch,
+  sectionId: string,
+  roles: SignRoleDef[],
+  roleId: string,
+  sig: Record<string, any>,
+) {
+  const targets = tableSignatureColumns(batch, sectionId, roles, roleId);
   if (targets.length === 0) return;
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
@@ -325,7 +400,7 @@ function applySignatureToSectionTables(batch: IBatch, sectionId: string, role: S
     });
     for (const row of rows) {
       for (const col of target.columns) {
-        row[String(col.key)] = { ...sig, role, signatureRole: role };
+        row[String(col.key)] = { ...sig, role: roleId, signatureRole: roleId };
       }
     }
     data[target.tableId] = rows;
@@ -337,8 +412,13 @@ function applySignatureToSectionTables(batch: IBatch, sectionId: string, role: S
   }
 }
 
-function clearSignatureFromSectionTables(batch: IBatch, sectionId: string, role: SignatureRole) {
-  const targets = tableSignatureColumns(batch, sectionId, role);
+function clearSignatureFromSectionTables(
+  batch: IBatch,
+  sectionId: string,
+  roles: SignRoleDef[],
+  roleId: string,
+) {
+  const targets = tableSignatureColumns(batch, sectionId, roles, roleId);
   if (targets.length === 0) return;
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
@@ -358,28 +438,35 @@ function clearSignatureFromSectionTables(batch: IBatch, sectionId: string, role:
   }
 }
 
-function buildRoleSignature(user: AuthUser, role: SignatureRole, statement?: string) {
+function buildRoleSignature(user: AuthUser, role: SignRoleDef, statement?: string) {
   const sig = makeSignature(
     user,
     statement?.trim() ||
-      `I confirm that I have ${role === 'DONE_BY' ? 'completed' : 'checked and verified'} this section and its entries are accurate.`,
+      `I confirm that I have reviewed and signed this section as ${role.label || defaultSignRoleLabel(role.id)} and its entries are accurate.`,
   );
-  return { ...sig, role, signatureRole: role };
+  return { ...sig, role: role.id, signatureRole: role.id };
 }
 
 /** Mirror the stage-level role signature into every matching signature element and table column of this section. */
-function mirrorRoleSignature(batch: IBatch, sectionId: string, role: SignatureRole, sig: Record<string, any>) {
+function mirrorRoleSignature(
+  batch: IBatch,
+  sectionId: string,
+  section: { signRoles: SignRoleDef[] },
+  roleId: string,
+  sig: Record<string, any>,
+) {
+  const roles = section.signRoles;
   const elements = sectionElements(batch, sectionId);
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
   for (const el of elements) {
     if (!SIGNATURE_TYPES.has(String(el.type))) continue;
-    if (signatureRoleOf(el) !== role) continue;
+    if (signatureRoleOf(el, roles) !== roleId) continue;
     data[el.id] = {
       ...sig,
-      signatureRole: role,
-      role,
-      label: String(el.props?.label ?? roleLabel(role)),
+      signatureRole: roleId,
+      role: roleId,
+      label: String(el.props?.label ?? roleLabelOf(section, roleId)),
     };
     changed = true;
   }
@@ -387,17 +474,23 @@ function mirrorRoleSignature(batch: IBatch, sectionId: string, role: SignatureRo
     batch.bmrData = data;
     batch.markModified('bmrData');
   }
-  applySignatureToSectionTables(batch, sectionId, role, sig);
+  applySignatureToSectionTables(batch, sectionId, roles, roleId, sig);
   return changed;
 }
 
-function clearRoleSignature(batch: IBatch, sectionId: string, role: SignatureRole) {
+function clearRoleSignature(
+  batch: IBatch,
+  sectionId: string,
+  section: { signRoles: SignRoleDef[] },
+  roleId: string,
+) {
+  const roles = section.signRoles;
   const elements = sectionElements(batch, sectionId);
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
   for (const el of elements) {
     if (!SIGNATURE_TYPES.has(String(el.type))) continue;
-    if (signatureRoleOf(el) !== role) continue;
+    if (signatureRoleOf(el, roles) !== roleId) continue;
     if (data[el.id] !== undefined) {
       delete data[el.id];
       changed = true;
@@ -407,7 +500,7 @@ function clearRoleSignature(batch: IBatch, sectionId: string, role: SignatureRol
     batch.bmrData = data;
     batch.markModified('bmrData');
   }
-  clearSignatureFromSectionTables(batch, sectionId, role);
+  clearSignatureFromSectionTables(batch, sectionId, roles, roleId);
 }
 
 function stagesState(batch: IBatch) {
@@ -464,8 +557,9 @@ export async function getTemplateStage(req: Request, res: Response, next: NextFu
 }
 
 /**
- * Admin-only: assign the system users who may sign Done By / Checked By for a section.
- * Reassigning a role clears an existing signature for that role to avoid stale sign-offs.
+ * Admin-only: assign the system users who may sign each configured role of a
+ * section. Reassigning a role clears an existing signature for that role to
+ * avoid stale sign-offs.
  */
 export async function assignTemplateStage(req: Request, res: Response, next: NextFunction) {
   try {
@@ -481,6 +575,8 @@ export async function assignTemplateStage(req: Request, res: Response, next: Nex
     const body = (req.body ?? {}) as {
       doneByUserId?: string | null;
       checkedByUserId?: string | null;
+      roleAssignments?: Record<string, string | null>;
+      signerAssignments?: Record<string, string | null>;
     };
     const { stages, templateStages } = stagesState(batch);
     const current = { ...(templateStages[section.sectionId] ?? { lockState: 'OPEN' }) };
@@ -488,32 +584,36 @@ export async function assignTemplateStage(req: Request, res: Response, next: Nex
       throw new AppError(400, 'INVALID_STATE', 'Reopen the completed stage before changing assigned signers');
     }
     const oldRecord = { ...current };
-    const requiredRoles = requiredSignatureRoles(section.signatureMode);
+    const roles = section.signRoles;
+    const requested: Record<string, string | null | undefined> = {
+      ...(body.roleAssignments ?? {}),
+      ...(body.signerAssignments ?? {}),
+    };
+    if (body.doneByUserId !== undefined) requested.DONE_BY = body.doneByUserId;
+    if (body.checkedByUserId !== undefined) requested.CHECKED_BY = body.checkedByUserId;
 
-    const roles: Array<[SignatureRole, string | null | undefined]> = [
-      ['DONE_BY', body.doneByUserId],
-      ['CHECKED_BY', body.checkedByUserId],
-    ];
-    for (const [role, raw] of roles) {
-      if (raw === undefined || !requiredRoles.includes(role)) continue;
-      const aKey = assignmentKey(role);
-      const rKey = roleKey(role);
+    for (const role of roles) {
+      const raw = requested[role.id];
+      if (raw === undefined) continue;
       const nextId = raw === null || raw === '' ? '' : String(raw);
-      const prevId = effectiveAssignee(section, current, role);
+      const prevId = effectiveAssignee(section, current, role.id);
       if (nextId === prevId) continue;
       if (nextId) {
         const user = await resolveAssignableUser(nextId);
-        current[aKey] = String(user._id);
+        setRoleAssignment(current, role.id, String(user._id));
       } else {
         // Explicit empty string overrides a template default with "unassigned".
-        current[aKey] = '';
+        setRoleAssignment(current, role.id, '');
       }
       // A changed assignee invalidates any previous signature for that role.
-      if (current[rKey]) {
-        delete current[rKey];
-        clearRoleSignature(batch, section.sectionId, role);
+      if (effectiveRoleSignature(current, role.id)) {
+        deleteRoleSignature(current, role.id);
+        clearRoleSignature(batch, section.sectionId, section, role.id);
       }
     }
+
+    const snapshotAssignments = (rec: Record<string, any>) =>
+      Object.fromEntries(roles.map((r) => [r.id, effectiveAssignee(section, rec, r.id)]));
 
     templateStages[section.sectionId] = current;
     stages.templateStages = templateStages;
@@ -530,12 +630,14 @@ export async function assignTemplateStage(req: Request, res: Response, next: Nex
       oldValue: {
         sectionId: section.sectionId,
         title: section.title,
+        assignments: snapshotAssignments(oldRecord),
         doneByUserId: effectiveAssignee(section, oldRecord, 'DONE_BY'),
         checkedByUserId: effectiveAssignee(section, oldRecord, 'CHECKED_BY'),
       },
       newValue: {
         sectionId: section.sectionId,
         title: section.title,
+        assignments: snapshotAssignments(current),
         doneByUserId: effectiveAssignee(section, current, 'DONE_BY'),
         checkedByUserId: effectiveAssignee(section, current, 'CHECKED_BY'),
       },
@@ -548,7 +650,7 @@ export async function assignTemplateStage(req: Request, res: Response, next: Nex
   }
 }
 
-/** Sign a single role (Done By or Checked By) for a template section stage. */
+/** Sign a single configured role for a template section stage. */
 export async function signTemplateStage(req: Request, res: Response, next: NextFunction) {
   try {
     const batch = await loadBatch(req.params.batchId);
@@ -558,19 +660,16 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
       throw new AppError(400, 'INVALID_STATE', `Stages cannot be edited while the batch is ${batch.status}`);
     }
     const body = (req.body ?? {}) as { role?: string; password?: string; statement?: string };
-    const role = String(body.role ?? '').toUpperCase();
-    if (role !== 'DONE_BY' && role !== 'CHECKED_BY') {
-      throw new AppError(400, 'VALIDATION_ERROR', 'role must be DONE_BY or CHECKED_BY');
-    }
-    const sigRole = role as SignatureRole;
-    const requiredRoles = requiredSignatureRoles(section.signatureMode);
-    if (!requiredRoles.includes(sigRole)) {
+    const roleId = String(body.role ?? '').trim().toUpperCase();
+    const role = section.signRoles.find((r) => r.id === roleId);
+    if (!role) {
       throw new AppError(
         400,
-        'INVALID_STATE',
-        `${roleLabel(sigRole)} signature is not enabled for section "${section.title}" (configured mode: ${section.signatureMode}).`,
+        'VALIDATION_ERROR',
+        `role must be one of the configured sign-off roles: ${section.signRoles.map((r) => r.id).join(', ') || '(none)'}`,
       );
     }
+    const label = roleLabelOf(section, role.id);
     const { stages, templateStages } = stagesState(batch);
     const current = { ...(templateStages[section.sectionId] ?? { lockState: 'OPEN' }) };
     if (isStageRecordComplete(current)) {
@@ -578,41 +677,41 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
     }
     const admin = isAdmin(req.user!);
     if (!admin) {
-      const assignedId = effectiveAssignee(section, current, sigRole);
+      const assignedId = effectiveAssignee(section, current, role.id);
       if (!assignedId || assignedId !== String(req.user!.id)) {
         throw new AppError(
           403,
           'FORBIDDEN',
-          `You are not assigned as ${roleLabel(sigRole)} for this section. Ask an administrator to assign you.`,
+          `You are not assigned as ${label} for this section. Ask an administrator to assign you.`,
         );
       }
     }
-    if (current[roleKey(sigRole)]) {
-      throw new AppError(400, 'INVALID_STATE', `${roleLabel(sigRole)} has already signed this section.`);
+    if (effectiveRoleSignature(current, role.id)) {
+      throw new AppError(400, 'INVALID_STATE', `${label} has already signed this section.`);
     }
-    if (sigRole === 'CHECKED_BY' && requiredRoles.includes('DONE_BY') && !current.doneBy) {
+    const roleIndex = section.signRoles.findIndex((r) => r.id === role.id);
+    const missingBefore = section.signRoles
+      .slice(0, roleIndex)
+      .filter((r) => !effectiveRoleSignature(current, r.id));
+    if (missingBefore.length > 0) {
       throw new AppError(
         400,
         'INVALID_STATE',
-        'Done By must sign this section before Checked By can review or sign it.',
+        `${missingBefore.map((r) => roleLabelOf(section, r.id)).join(', ')} must sign this section before ${label} can sign it.`,
       );
     }
-    if (sigRole === 'DONE_BY' && current.checkedBy) {
-      throw new AppError(400, 'INVALID_STATE', 'This section has already been checked by Checked By.');
+    if (section.signRoles.slice(roleIndex + 1).some((r) => effectiveRoleSignature(current, r.id))) {
+      throw new AppError(400, 'INVALID_STATE', `A later sign-off role has already signed this section.`);
     }
-    assertRequiredEntriesComplete(
-      batch,
-      section.sectionId,
-      `${roleLabel(sigRole)} signs the section`,
-    );
+    assertRequiredEntriesComplete(batch, section.sectionId, `${label} signs the section`);
     await verifyESign(req.user!, String(body.password ?? ''));
 
     const signature = {
-      ...buildRoleSignature(req.user!, sigRole, body.statement),
+      ...buildRoleSignature(req.user!, role, body.statement),
       designation: actorRoleLabel(req.user!),
     };
-    current[roleKey(sigRole)] = signature;
-    if (sigRole === 'DONE_BY') {
+    setRoleSignature(current, role.id, signature);
+    if (roleIndex === 0) {
       delete current.throwbackReason;
       delete current.thrownBackAt;
       delete current.thrownBackBy;
@@ -621,7 +720,7 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
     stages.templateStages = templateStages;
     batch.stages = stages;
     batch.markModified('stages');
-    mirrorRoleSignature(batch, section.sectionId, sigRole, signature);
+    mirrorRoleSignature(batch, section.sectionId, section, role.id, signature);
 
     await batch.save();
 
@@ -631,11 +730,12 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
       entityType: 'Batch',
       entityId: batch.id,
       batchId: batch.id,
-      oldValue: { sectionId: section.sectionId, title: section.title, role: sigRole },
+      oldValue: { sectionId: section.sectionId, title: section.title, role: role.id },
       newValue: {
         sectionId: section.sectionId,
         title: section.title,
-        role: sigRole,
+        role: role.id,
+        roleLabel: label,
         signedBy: req.user!.name,
         employeeId: req.user!.employeeId,
         signedAt: signature.signedAt,
@@ -650,8 +750,9 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
 }
 
 /**
- * Checked By returns a section to Done By for correction. Signatures for both
- * roles are cleared, entries are preserved and become editable by Done By again.
+ * A later sign-off role returns a section to the first role for correction.
+ * Signatures for all roles are cleared, entries are preserved and become
+ * editable by the first role again.
  */
 export async function throwbackTemplateStage(req: Request, res: Response, next: NextFunction) {
   try {
@@ -661,15 +762,15 @@ export async function throwbackTemplateStage(req: Request, res: Response, next: 
     if (LOCKED.has(batch.status)) {
       throw new AppError(400, 'INVALID_STATE', `Stages cannot be edited while the batch is ${batch.status}`);
     }
-    const mode = normalizeSignatureMode(section.signatureMode);
-    if (mode !== 'BOTH') {
+    if (section.signRoles.length < 2) {
       throw new AppError(
         400,
         'INVALID_STATE',
-        'Throw back to Done By is only available for sections configured with both Done By and Checked By.',
+        'Throw back is only available for sections configured with at least two sign-off roles.',
       );
     }
-    const reason = String((req.body ?? {}).reason ?? '').trim();
+    const body = (req.body ?? {}) as { reason?: string; role?: string };
+    const reason = String(body.reason ?? '').trim();
     if (!reason) throw new AppError(400, 'VALIDATION_ERROR', 'A reason is required to throw the section back');
 
     const { stages, templateStages } = stagesState(batch);
@@ -677,27 +778,55 @@ export async function throwbackTemplateStage(req: Request, res: Response, next: 
     if (isStageRecordComplete(current)) {
       throw new AppError(400, 'INVALID_STATE', 'Completed stages must be reopened before they can be thrown back');
     }
-    if (!current.doneBy) {
-      throw new AppError(400, 'INVALID_STATE', 'Done By has not signed this section yet, so it cannot be thrown back.');
+    const firstRole = section.signRoles[0];
+    if (!effectiveRoleSignature(current, firstRole.id)) {
+      throw new AppError(
+        400,
+        'INVALID_STATE',
+        `${roleLabelOf(section, firstRole.id)} has not signed this section yet, so it cannot be thrown back.`,
+      );
     }
-    if (!isAdmin(req.user!)) {
-      const checkedById = effectiveAssignee(section, current, 'CHECKED_BY');
-      if (!checkedById || checkedById !== String(req.user!.id)) {
-        throw new AppError(403, 'FORBIDDEN', 'Only the assigned Checked By user or an administrator can throw back this section.');
-      }
+    const actor = req.user!;
+    const admin = isAdmin(actor);
+    const requestedRoleId = String(body.role ?? '').trim().toUpperCase();
+    const requestedRole = requestedRoleId
+      ? section.signRoles.find((r) => r.id === requestedRoleId)
+      : undefined;
+    const canThrowBack =
+      admin ||
+      section.signRoles.some(
+        (role) =>
+          role.id !== firstRole.id &&
+          effectiveAssignee(section, current, role.id) === String(actor.id) &&
+          (!requestedRole || requestedRole.id === role.id),
+      ) ||
+      (section.signRoles.length >= 2 &&
+        effectiveAssignee(section, current, section.signRoles[1].id) === String(actor.id));
+    if (!canThrowBack) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only an assigned downstream signer or an administrator can throw back this section.',
+      );
     }
-    const oldRecord = { ...current, doneBy: current.doneBy, checkedBy: current.checkedBy };
-    delete current.doneBy;
-    delete current.checkedBy;
+
+    const oldRecord = {
+      signerAssignments: current.signerAssignments,
+      roleSignatures: current.roleSignatures,
+      doneBy: current.doneBy,
+      checkedBy: current.checkedBy,
+    };
+    for (const role of section.signRoles) deleteRoleSignature(current, role.id);
     delete current.signature;
     delete current.completedAt;
     delete current.completedBy;
     current.lockState = 'OPEN';
     current.throwbackReason = reason;
     current.thrownBackAt = new Date().toISOString();
-    current.thrownBackBy = { userId: req.user!.id, name: req.user!.name, role: req.user!.role };
-    clearRoleSignature(batch, section.sectionId, 'DONE_BY');
-    clearRoleSignature(batch, section.sectionId, 'CHECKED_BY');
+    current.thrownBackBy = { userId: actor.id, name: actor.name, role: actor.role };
+    for (const role of section.signRoles) {
+      clearRoleSignature(batch, section.sectionId, section, role.id);
+    }
 
     templateStages[section.sectionId] = current;
     stages.templateStages = templateStages;
@@ -706,7 +835,7 @@ export async function throwbackTemplateStage(req: Request, res: Response, next: 
     await batch.save();
 
     await writeAudit({
-      actor: req.user,
+      actor,
       action: 'THROWBACK_TEMPLATE_STAGE',
       entityType: 'Batch',
       entityId: batch.id,
@@ -714,14 +843,13 @@ export async function throwbackTemplateStage(req: Request, res: Response, next: 
       oldValue: {
         sectionId: section.sectionId,
         title: section.title,
-        doneBy: oldRecord.doneBy,
-        checkedBy: oldRecord.checkedBy,
+        ...oldRecord,
       },
       newValue: {
         sectionId: section.sectionId,
         title: section.title,
-        returnedTo: 'DONE_BY',
-        thrownBackByName: req.user!.name,
+        returnedTo: firstRole.id,
+        thrownBackByName: actor.name,
         thrownBackAt: current.thrownBackAt,
       },
       reason,
@@ -749,11 +877,11 @@ export async function uploadTemplateStageImage(req: Request, res: Response, next
       throw new AppError(400, 'INVALID_STATE', 'Reopen the completed stage before uploading images');
     }
     if (!canEditStageData(req.user!, section, current)) {
-      if (isDataLockedForSignatures(normalizeSignatureMode(section.signatureMode), current)) {
+      if (isDataLockedForSignatures(section.signRoles, current)) {
         throw new AppError(
           400,
           'INVALID_STATE',
-          'This section is locked for review. Checked By must sign it or throw it back to Done By before entries can change.',
+          'This section is locked for review. A downstream sign-off role must sign it or throw it back before entries can change.',
         );
       }
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to enter data for this section');
@@ -834,11 +962,11 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
     const oldStage = { ...current };
 
     if (body.data !== undefined && !canEditStageData(req.user!, section, current)) {
-      if (isDataLockedForSignatures(normalizeSignatureMode(section.signatureMode), current)) {
+      if (isDataLockedForSignatures(section.signRoles, current)) {
         throw new AppError(
           400,
           'INVALID_STATE',
-          'This section is locked for review. Checked By must sign it or throw it back to Done By before entries can change.',
+          'This section is locked for review. A downstream sign-off role must sign it or throw it back before entries can change.',
         );
       }
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to enter data for this section');
@@ -859,32 +987,36 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
       if (isStageRecordComplete(current)) {
         throw new AppError(400, 'INVALID_STATE', 'This stage is already completed');
       }
-      const requiredRoles = requiredSignatureRoles(section.signatureMode);
+      const roles = section.signRoles;
       assertRequiredEntriesComplete(batch, section.sectionId, 'completing the section');
       await verifyESign(req.user!, String(body.signature?.password ?? ''));
       const admin = isAdmin(req.user!);
       const statement = body.signature?.statement?.trim() || undefined;
 
-      for (const role of requiredRoles) {
-        if (current[roleKey(role)]) continue;
-        if (role === 'CHECKED_BY' && requiredRoles.includes('DONE_BY') && !current.doneBy) continue;
-        const assignedId = effectiveAssignee(section, current, role);
+      for (const role of roles) {
+        if (effectiveRoleSignature(current, role.id)) continue;
+        const roleIndex = roles.findIndex((r) => r.id === role.id);
+        const earlierSigned = roles
+          .slice(0, roleIndex)
+          .every((r) => Boolean(effectiveRoleSignature(current, r.id)));
+        if (!earlierSigned) continue;
+        const assignedId = effectiveAssignee(section, current, role.id);
         const canAutoSign = admin || (assignedId && assignedId === String(req.user!.id));
         if (!canAutoSign) continue;
         const sig = {
           ...buildRoleSignature(req.user!, role, statement),
           designation: actorRoleLabel(req.user!),
         };
-        current[roleKey(role)] = sig;
-        mirrorRoleSignature(batch, section.sectionId, role, sig);
+        setRoleSignature(current, role.id, sig);
+        mirrorRoleSignature(batch, section.sectionId, section, role.id, sig);
       }
 
-      const missing = requiredRoles.filter((role) => !current[roleKey(role)]);
+      const missing = roles.filter((role) => !effectiveRoleSignature(current, role.id));
       if (missing.length > 0) {
         throw new AppError(
           400,
           'VALIDATION_ERROR',
-          `${missing.map(roleLabel).join(' and ')} e-signature${missing.length > 1 ? 's are' : ' is'} required before this stage can be completed.`,
+          `${missing.map((r) => roleLabelOf(section, r.id)).join(' and ')} e-signature${missing.length > 1 ? 's are' : ' is'} required before this stage can be completed.`,
         );
       }
 
@@ -907,13 +1039,13 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
       delete current.completedAt;
       delete current.completedBy;
       delete current.signature;
-      delete current.doneBy;
-      delete current.checkedBy;
       delete current.throwbackReason;
       delete current.thrownBackAt;
       delete current.thrownBackBy;
-      clearRoleSignature(batch, section.sectionId, 'DONE_BY');
-      clearRoleSignature(batch, section.sectionId, 'CHECKED_BY');
+      for (const role of section.signRoles) {
+        deleteRoleSignature(current, role.id);
+        clearRoleSignature(batch, section.sectionId, section, role.id);
+      }
     }
 
     templateStages[section.sectionId] = current;

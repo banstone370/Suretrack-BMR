@@ -20,7 +20,7 @@ import {
   buildTimeline,
 } from '../workflow/batchStateMachine.js';
 import * as auditController from './auditController.js';
-import { templateWorkflow } from '../workflow/templateStages.js';
+import { initialTemplateStages, templateWorkflow } from '../workflow/templateStages.js';
 
 const DEFAULT_SECTION_KEYS = new Set(DEFAULT_SECTION_ORDER);
 
@@ -280,24 +280,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       },
       stages: {
         ...(resolvedBmr?.document?.sections?.length
-          ? {
-              templateStages: Object.fromEntries(
-                resolvedBmr.document.sections.map((s: any, i: number) => {
-                  const sectionId = String(s.id || `sec_${i + 1}`);
-                  const mode = s.signatureMode === 'DONE_BY' || s.signatureMode === 'CHECKED_BY' ? s.signatureMode : 'BOTH';
-                  const doneByUserId = mode !== 'CHECKED_BY' && s.doneByUserId ? String(s.doneByUserId) : '';
-                  const checkedByUserId = mode !== 'DONE_BY' && s.checkedByUserId ? String(s.checkedByUserId) : '';
-                  return [
-                    sectionId,
-                    {
-                      lockState: 'OPEN',
-                      ...(doneByUserId ? { doneByUserId } : {}),
-                      ...(checkedByUserId ? { checkedByUserId } : {}),
-                    },
-                  ];
-                }),
-              ),
-            }
+          ? { templateStages: initialTemplateStages(resolvedBmr.document.sections as Array<Record<string, unknown>>) }
           : {}),
         rawMaterialQc: {
           lockState: 'OPEN',

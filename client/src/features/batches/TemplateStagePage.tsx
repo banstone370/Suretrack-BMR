@@ -9,6 +9,7 @@ import { api } from '../../lib/api';
 import { formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchDetail } from '../../types';
 import { useAuth } from '../auth/AuthContext';
+import { roleLabelOf, type SignRole } from './bmrSectionUtils';
 import { TemplateStageForm } from './TemplateStageForm';
 
 const LOCKED_STATUSES = new Set(['RELEASED', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED']);
@@ -106,19 +107,31 @@ export function TemplateStagePage() {
 
   const locked = LOCKED_STATUSES.has(b.status);
   const isComplete = stage.state === 'complete';
-  const isAssigned = stage.doneByUserId === user?.id || stage.checkedByUserId === user?.id;
+  const roles: SignRole[] = (() => {
+    if (Array.isArray(stage.signRoles) && stage.signRoles.length > 0) return stage.signRoles;
+    const signatureMode = stage.signatureMode ?? 'BOTH';
+    const ids =
+      stage.requiredRoles && stage.requiredRoles.length > 0
+        ? stage.requiredRoles
+        : signatureMode === 'BOTH'
+          ? ['DONE_BY', 'CHECKED_BY']
+          : [signatureMode];
+    return ids.map((id) => ({ id, label: roleLabelOf([], id) }));
+  })();
+  const assignedIds = new Set<string>();
+  for (const role of roles) {
+    const assigned =
+      stage.roleAssignments?.[role.id] ??
+      (role.id === 'DONE_BY' ? stage.doneByUserId : role.id === 'CHECKED_BY' ? stage.checkedByUserId : '');
+    if (assigned) assignedIds.add(assigned);
+  }
+  const isAssigned = Boolean(user?.id && assignedIds.has(user.id));
   const canEdit =
     !locked && (hasPermission('batches:edit_production') || hasPermission('products:manage') || isAssigned);
-  const signatureMode = stage.signatureMode ?? 'BOTH';
-  const requiredRoles: Array<'DONE_BY' | 'CHECKED_BY'> =
-    stage.requiredRoles ??
-    (signatureMode === 'BOTH'
-      ? ['DONE_BY', 'CHECKED_BY']
-      : signatureMode === 'DONE_BY'
-        ? ['DONE_BY']
-        : ['CHECKED_BY']);
-  const missingRoles = requiredRoles.filter((role) => {
-    const sig = role === 'DONE_BY' ? stage.doneBy : stage.checkedBy;
+  const missingRoles = roles.filter((role) => {
+    const sig =
+      stage.roleSignatures?.[role.id] ??
+      (role.id === 'DONE_BY' ? stage.doneBy : role.id === 'CHECKED_BY' ? stage.checkedBy : undefined);
     return !sig || !sig.name;
   });
   const signaturesReady = missingRoles.length === 0;
@@ -168,7 +181,7 @@ export function TemplateStagePage() {
                   signaturesReady
                     ? 'Complete stage'
                     : `Pending required signature(s): ${missingRoles
-                        .map((r) => (r === 'DONE_BY' ? 'Done By' : 'Checked By'))
+                        .map((r) => roleLabelOf(roles, r.id))
                         .join(', ')}. An administrator can sign pending role(s) while completing.`
                 }
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-2 text-xs font-semibold text-white hover:bg-accent-700"

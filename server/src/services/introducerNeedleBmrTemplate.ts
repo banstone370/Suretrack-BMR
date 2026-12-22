@@ -20,8 +20,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  *   Suretech Medical Inc. Batch Manufacturing Record
  *   Doc ID: SU/BMR/026 | Issue No.: 01 | Effective Date: 27/11/2021
  *
- * The source is a 9-page controlled document. Page-break elements keep the
- * schema-rendered PDF aligned with the source page grouping.
+ * The source is a controlled BMR. The PRODUCTION ENGG | QUALITY ANALYSIS
+ * sign-off block is rendered by the fixed page-bottom footer band on every
+ * page, and content flows continuously without forced page breaks.
  */
 export const INTRODUCER_NEEDLE_BMR_NAME = 'Introducer Needle';
 export const INTRODUCER_NEEDLE_BMR_DOC_ID = 'SU/BMR/026';
@@ -178,20 +179,6 @@ function tableEl(
   });
 }
 
-/** Source page-bottom sign-off block: PRODUCTION ENGG | QUALITY ANALYSIS. */
-function approvalBlock(prefix: string): El {
-  return columnsEl(`${prefix}_approval`, [50, 50], 0, 5, [
-    {
-      key: 'engg',
-      elements: [signatureEl(`${prefix}_engg_sig`, 'Production Engg', {}, 'DONE_BY')],
-    },
-    {
-      key: 'qa',
-      elements: [signatureEl(`${prefix}_qa_sig`, 'Quality Analysis', {}, 'CHECKED_BY')],
-    },
-  ]);
-}
-
 /** Source line-clearance row: Checked by ______ Verified by ______. */
 function lineClearanceBlock(prefix: string): El {
   return columnsEl(`${prefix}_clearance`, [50, 50], 10, 4, [
@@ -286,8 +273,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       'No previous batch material lying in the area',
       'Issue material on the basis of First In First out (FIFO system)',
     ]),
-    approvalBlock('rmc'),
-    el('rmc_page_break', 'pageBreak'),
     tableEl(
       'rmc_table',
       [
@@ -329,8 +314,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       ],
       { rows: 1, rowsFromColumn: 'process', lockRows: true, minRowHeight: 28 },
     ),
-    approvalBlock('mfg'),
-    el('mfg_page_break', 'pageBreak'),
     fieldEl('mfg_total_manufactured', 'text', 'Total quantity manufactured'),
     fieldEl('mfg_total_rejected', 'text', 'Total quantity rejected during manufacturing process.'),
     signatureEl('mfg_verified_by', 'Verified by', { width: 62, margin: 2 }, 'CHECKED_BY'),
@@ -365,8 +348,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       'Use personnel protective wear like hand gloves, nose mask before the start of packing process.',
       'Ensure that AHU of the packing area is ON',
     ]),
-    approvalBlock('pack'),
-    el('pack_page_break', 'pageBreak'),
     headingLine('pack_clearance_heading', 'RECORD FOR LINE CLEARANCE FOR PACKING PROCESS'),
     lineClearanceBlock('pack'),
     tableEl(
@@ -405,7 +386,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       ],
       { rows: 1, minRowHeight: 28 },
     ),
-    approvalBlock('seal'),
   ]);
 
   const visualInspection = section(
@@ -432,7 +412,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         { rows: 1, minRowHeight: 34 },
       ),
     ],
-    { pageBreakBefore: true },
   );
 
   const sterilization = section('sec_sterilization_record', 'STERILIZATION RECORD', [
@@ -445,8 +424,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     headingLine('ster_clearance_heading', 'RECORD FOR LINE CLEARANCE FOR THE ETO STERILIZER'),
     lineClearanceBlock('ster'),
     paragraph('ster_params_note', 'ETO sterilization process parameters', { fontSize: 8.9, color: MUTED, margin: 3 }),
-    approvalBlock('ster'),
-    el('ster_page_break', 'pageBreak'),
     paragraph('ster_eto_heading', 'ETO STERILIZATION AT 55°C, for 4hrs', {
       bold: true,
       fontSize: 9.1,
@@ -494,8 +471,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     ]),
     headingLine('lab_clearance_heading', 'RECORD FOR LINE CLEARANCE FOR THE LABELLING PROCESS'),
     lineClearanceBlock('lab'),
-    approvalBlock('lab'),
-    el('lab_page_break', 'pageBreak'),
     paragraph('lab_activity_heading', 'RECORD OF LABELLING ACTIVITY', {
       bold: true,
       underline: true,
@@ -607,7 +582,6 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     ]),
     headingLine('bp_note_heading', 'Finished goods transfer note number and date'),
     fieldEl('bp_note_reference', 'text', 'Note No. / Date'),
-    approvalBlock('bp'),
   ]);
 
   const productLabel = section(
@@ -622,9 +596,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         placeholder: 'Introducer Needle product label',
         margin: 4,
       }),
-      approvalBlock('pl'),
     ],
-    { pageBreakBefore: true },
   );
 
   const dispatch = section(
@@ -646,9 +618,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         fontSize: 8.9,
         margin: 5,
       }),
-      approvalBlock('disp'),
     ],
-    { pageBreakBefore: true },
   );
 
   return {
@@ -684,6 +654,9 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       showPageNumbers: true,
       pageNumberFormat: 'Page {page} of {pages}',
       height: 12,
+      signoffEnabled: true,
+      signoffLabels: ['PRODUCTION ENGG', 'QUALITY ANALYSIS'],
+      signoffHeight: 20,
     },
     sections: [
       batchDetails,

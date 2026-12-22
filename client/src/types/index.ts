@@ -131,13 +131,22 @@ export interface TimelineItem {
 
 export type StageSignatureMode = 'DONE_BY' | 'CHECKED_BY' | 'BOTH';
 
+export interface SignRoleOption {
+  id: string;
+  label: string;
+  userId?: string;
+}
+
 export interface ProcessStage extends TimelineItem {
   sectionId: string;
   title: string;
   order: number;
   lockState: string;
   signatureMode?: StageSignatureMode;
-  requiredRoles?: Array<'DONE_BY' | 'CHECKED_BY'>;
+  requiredRoles?: string[];
+  signRoles?: SignRoleOption[];
+  roleAssignments?: Record<string, string>;
+  roleSignatures?: Record<string, Record<string, unknown>>;
   completedAt?: string;
   completedByName?: string;
   completedByRole?: string;

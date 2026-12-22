@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import type { ApiResponse, UserOption } from '../../types';
 import { ALIGN_OPTIONS, DATA_BINDINGS, FONT_FAMILIES } from './definitions';
 import { TableDesigner } from './TableDesigner';
-import type { BmrDocument, BmrSection, BmrElement } from './types';
+import type { BmrDocument, BmrSection, BmrSignRole, BmrElement } from './types';
 
 export type BuilderSelection =
   | { kind: 'doc' }
@@ -311,6 +311,73 @@ function DocumentProperties({ doc, meta, readOnly, onChangeDocument, onChangeMet
         <Field label="Page number format" hint="Use {page} and {pages}, e.g. Page {page} of {pages}">
           <input className={inputCls} value={footer.pageNumberFormat ?? 'Page {page} of {pages}'} onChange={(e) => setFooter({ pageNumberFormat: e.target.value })} />
         </Field>
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={footer.signoffEnabled === true}
+            onChange={(e) => setFooter({ signoffEnabled: e.target.checked })}
+          />
+          Show fixed sign-off band at the bottom of every page
+        </label>
+        {footer.signoffEnabled === true && (
+          <div className="space-y-2 rounded-lg border border-line bg-surface/40 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Sign-off band labels</span>
+              <button
+                type="button"
+                disabled={((footer.signoffLabels as string[] | undefined) ?? ['PRODUCTION ENGG', 'QUALITY ANALYSIS']).length >= 4}
+                onClick={() => {
+                  const current = Array.isArray(footer.signoffLabels) && footer.signoffLabels.length > 0
+                    ? [...footer.signoffLabels]
+                    : ['PRODUCTION ENGG', 'QUALITY ANALYSIS'];
+                  setFooter({ signoffLabels: [...current, 'Additional Sign-Off'] });
+                }}
+                className="inline-flex items-center gap-1 rounded border border-line bg-white px-1.5 py-1 text-[10px] font-medium text-slate-600 hover:bg-surface disabled:opacity-40"
+              >
+                <Plus size={11} /> Add label
+              </button>
+            </div>
+            {(Array.isArray(footer.signoffLabels) && footer.signoffLabels.length > 0
+              ? (footer.signoffLabels as string[])
+              : ['PRODUCTION ENGG', 'QUALITY ANALYSIS']
+            ).map((label, i, arr) => (
+              <div key={i} className="flex items-center gap-1.5">
+                <input
+                  className={inputCls}
+                  value={label}
+                  placeholder="e.g. VERIFIED BY"
+                  onChange={(e) => {
+                    const next = [...arr];
+                    next[i] = e.target.value;
+                    setFooter({ signoffLabels: next });
+                  }}
+                />
+                <button
+                  type="button"
+                  title="Remove label"
+                  disabled={arr.length <= 1}
+                  onClick={() => setFooter({ signoffLabels: arr.filter((_, idx) => idx !== i) })}
+                  className="rounded border border-line bg-white p-1 text-slate-500 hover:bg-surface disabled:opacity-40"
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+            <Field label="Sign-off band height (mm)">
+              <input
+                type="number"
+                min={10}
+                max={60}
+                className={inputCls}
+                value={footer.signoffHeight ?? 20}
+                onChange={(e) => setFooter({ signoffHeight: Math.max(10, Math.min(60, Number(e.target.value) || 20)) })}
+              />
+            </Field>
+            <p className="text-[10px] text-muted">
+              The band repeats on every page; body content automatically stops above it.
+            </p>
+          </div>
+        )}
       </Group>
     </fieldset>
   );
@@ -335,12 +402,51 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
   const cond = s.condition ?? { field: '', operator: 'equals', value: '' };
   const users = usersQuery.data ?? [];
   const signatureMode = s.signatureMode ?? 'BOTH';
-  const changeMode = (next: 'DONE_BY' | 'CHECKED_BY' | 'BOTH') => {
+  const roles: BmrSignRole[] = (() => {
+    if (Array.isArray(s.signRoles) && s.signRoles.length > 0) return s.signRoles;
+    if (signatureMode === 'DONE_BY') {
+      return [{ id: 'DONE_BY', label: 'Done By', userId: s.doneByUserId ?? '' }];
+    }
+    if (signatureMode === 'CHECKED_BY') {
+      return [{ id: 'CHECKED_BY', label: 'Checked By', userId: s.checkedByUserId ?? '' }];
+    }
+    return [
+      { id: 'DONE_BY', label: 'Done By', userId: s.doneByUserId ?? '' },
+      { id: 'CHECKED_BY', label: 'Checked By', userId: s.checkedByUserId ?? '' },
+    ];
+  })();
+  const patchRoles = (next: BmrSignRole[]) => {
+    const done = next.find((r) => r.id === 'DONE_BY')?.userId ?? '';
+    const checked = next.find((r) => r.id === 'CHECKED_BY')?.userId ?? '';
+    const nextMode: 'DONE_BY' | 'CHECKED_BY' | 'BOTH' =
+      next.length === 1 && next[0].id === 'DONE_BY'
+        ? 'DONE_BY'
+        : next.length === 1 && next[0].id === 'CHECKED_BY'
+          ? 'CHECKED_BY'
+          : 'BOTH';
     patch({
-      signatureMode: next,
-      ...(next === 'CHECKED_BY' ? { doneByUserId: '' } : {}),
-      ...(next === 'DONE_BY' ? { checkedByUserId: '' } : {}),
+      signRoles: next,
+      signatureMode: nextMode,
+      doneByUserId: done,
+      checkedByUserId: checked,
     });
+  };
+  const addRole = () => {
+    const used = new Set(roles.map((r) => r.id));
+    let n = roles.length + 1;
+    let id = `CUSTOM_ROLE_${n}`;
+    while (used.has(id)) {
+      n += 1;
+      id = `CUSTOM_ROLE_${n}`;
+    }
+    patchRoles([...roles, { id, label: 'New Sign-Off Role', userId: '' }]);
+  };
+  const moveRole = (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= roles.length) return;
+    const next = [...roles];
+    [next[index], next[target]] = [next[target], next[index]];
+    patchRoles(next);
   };
   const userOptionLabel = (u: UserOption) =>
     `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
@@ -368,58 +474,95 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
         </div>
       </Group>
       <Group title="Sign-off workflow">
-        <Field label="Required signatures" hint="Each batch inherits these default signers; an administrator can override the signer per batch.">
-          <select
-            className={inputCls}
-            value={signatureMode}
-            onChange={(e) => changeMode(e.target.value as 'DONE_BY' | 'CHECKED_BY' | 'BOTH')}
-          >
-            <option value="DONE_BY">Done By only</option>
-            <option value="CHECKED_BY">Checked By only</option>
-            <option value="BOTH">Both — Done By then Checked By</option>
-          </select>
-        </Field>
-        {signatureMode !== 'CHECKED_BY' && (
-          <Field label="Default Done By user">
-            <select
-              className={inputCls}
-              value={s.doneByUserId ?? ''}
-              onChange={(e) => patch({ doneByUserId: e.target.value })}
-            >
-              <option value="">Unassigned (admin assigns / signs)</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {userOptionLabel(u)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {signatureMode !== 'DONE_BY' && (
-          <Field label="Default Checked By user">
-            <select
-              className={inputCls}
-              value={s.checkedByUserId ?? ''}
-              onChange={(e) => patch({ checkedByUserId: e.target.value })}
-            >
-              <option value="">Unassigned (admin assigns / signs)</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {userOptionLabel(u)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {signatureMode === 'BOTH' ? (
+        <div className="flex items-center justify-between gap-2">
           <p className="text-[10px] text-muted">
-            Done By fills the section and e-signs first. Checked By then reviews read-only entries and either signs or
-            throws the section back to Done By. Mandatory fields block signing until completed.
+            Ordered sign-off roles. Each role signs after all preceding roles; defaults are inherited by new batches
+            and can be overridden per batch.
+          </p>
+          <button
+            type="button"
+            onClick={addRole}
+            disabled={roles.length >= 12}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-surface disabled:opacity-40"
+          >
+            <Plus size={11} /> Add sign-off role
+          </button>
+        </div>
+        <div className="space-y-2">
+          {roles.map((role, index) => (
+            <div key={role.id} className="space-y-1.5 rounded-lg border border-line bg-surface/40 p-2">
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 shrink-0 text-center text-[10px] font-semibold text-muted">{index + 1}</span>
+                <input
+                  className={inputCls}
+                  value={role.label}
+                  placeholder="e.g. Verified By"
+                  onChange={(e) => {
+                    const next = roles.map((r) => (r.id === role.id ? { ...r, label: e.target.value } : r));
+                    patchRoles(next);
+                  }}
+                />
+                <button
+                  type="button"
+                  title="Move up"
+                  disabled={index === 0}
+                  onClick={() => moveRole(index, -1)}
+                  className="rounded border border-line bg-white px-1.5 py-1 text-[10px] text-slate-600 hover:bg-surface disabled:opacity-30"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  title="Move down"
+                  disabled={index === roles.length - 1}
+                  onClick={() => moveRole(index, 1)}
+                  className="rounded border border-line bg-white px-1.5 py-1 text-[10px] text-slate-600 hover:bg-surface disabled:opacity-30"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  title="Remove role"
+                  disabled={roles.length <= 1}
+                  onClick={() => patchRoles(roles.filter((r) => r.id !== role.id))}
+                  className="rounded border border-line bg-white p-1 text-slate-500 hover:bg-surface disabled:opacity-30"
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+              <label className="flex items-center gap-2 pl-5 text-[10px] text-muted">
+                <span className="shrink-0">Default signer</span>
+                <select
+                  className={inputCls}
+                  value={role.userId ?? ''}
+                  onChange={(e) => {
+                    const next = roles.map((r) =>
+                      r.id === role.id ? { ...r, userId: e.target.value } : r,
+                    );
+                    patchRoles(next);
+                  }}
+                >
+                  <option value="">Unassigned (admin assigns / signs)</option>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {userOptionLabel(u)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ))}
+        </div>
+        {roles.length > 1 ? (
+          <p className="text-[10px] text-muted">
+            {roles.map((r) => r.label || 'Sign-Off').join(' → ')}. The first role fills the section and e-signs first;
+            later roles review read-only entries and can sign or throw the section back to the first role. Mandatory
+            fields block signing until completed.
           </p>
         ) : (
           <p className="text-[10px] text-muted">
-            Only the {signatureMode === 'DONE_BY' ? 'Done By' : 'Checked By'} e-signature is required to complete this
-            section. Mandatory fields block signing until completed.
+            Only the {roles[0]?.label || 'Sign-Off'} e-signature is required to complete this section. Mandatory fields
+            block signing until completed.
           </p>
         )}
       </Group>
@@ -498,9 +641,21 @@ function BindingInput({ value, onChange, listId, placeholder }: { value?: string
   );
 }
 
-function ElementProperties({ element, readOnly, onChangeElement, onUploadImage }: PropertiesPanelProps & { element: BmrElement }) {
+function ElementProperties({ element, selectedSection, readOnly, onChangeElement, onUploadImage }: PropertiesPanelProps & { element: BmrElement }) {
   const el = element;
   const p = el.props ?? {};
+  const sectionRoles: BmrSignRole[] = (() => {
+    const s = selectedSection;
+    if (!s) return [];
+    if (Array.isArray(s.signRoles) && s.signRoles.length > 0) return s.signRoles;
+    const mode = s.signatureMode ?? 'BOTH';
+    if (mode === 'DONE_BY') return [{ id: 'DONE_BY', label: 'Done By', userId: s.doneByUserId ?? '' }];
+    if (mode === 'CHECKED_BY') return [{ id: 'CHECKED_BY', label: 'Checked By', userId: s.checkedByUserId ?? '' }];
+    return [
+      { id: 'DONE_BY', label: 'Done By', userId: s.doneByUserId ?? '' },
+      { id: 'CHECKED_BY', label: 'Checked By', userId: s.checkedByUserId ?? '' },
+    ];
+  })();
   const wrapPatch = (patch: Record<string, any>) => onChangeElement({ ...el, props: { ...p, ...patch } });
   if (el.type === 'columns') return <ColumnsProperties el={el} readOnly={readOnly} onChangeElement={onChangeElement} />;
   const type = el.type;
@@ -810,6 +965,28 @@ function ElementProperties({ element, readOnly, onChangeElement, onUploadImage }
             {!isCompactSig && (
               <Field label="Signature label">
                 <input className={inputCls} value={p.label ?? ''} onChange={(e) => wrapPatch({ label: e.target.value })} />
+              </Field>
+            )}
+            {isSig && sectionRoles.length > 0 && (
+              <Field
+                label="Sign-off role"
+                hint="Auto matches the signature label to this section's sign-off roles."
+              >
+                <select
+                  className={inputCls}
+                  value={p.signatureRole ?? ''}
+                  onChange={(e) => wrapPatch({ signatureRole: e.target.value })}
+                >
+                  <option value="">Auto (match by label)</option>
+                  {sectionRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                  {p.signatureRole && !sectionRoles.some((r) => r.id === p.signatureRole) && (
+                    <option value={p.signatureRole}>{p.signatureRole}</option>
+                  )}
+                </select>
               </Field>
             )}
             <Field label="Signature binding">

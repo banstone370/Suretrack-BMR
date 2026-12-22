@@ -623,7 +623,10 @@ export class BmrDocumentRenderer {
     this.contentLeft = this.marginLeft;
     this.contentWidth = this.pageW - this.marginLeft - this.marginRight;
     this.contentTop = this.marginTop;
-    this.contentBottom = this.pageH - this.marginBottom;
+    const footer = (this.document.footer ?? {}) as Record<string, any>;
+    const signoffHeight = footer.signoffEnabled === true ? num(footer.signoffHeight, 20) * MM : 0;
+    // Reserve the fixed page-bottom sign-off band so body content never overlaps it.
+    this.contentBottom = this.pageH - this.marginBottom - (signoffHeight > 0 ? signoffHeight + 1.5 * MM : 0);
   }
 
   // ---- page management -----------------------------------------------------
@@ -2128,9 +2131,50 @@ export class BmrDocumentRenderer {
     for (let i = 0; i < total; i += 1) {
       this.doc.switchToPage(range.start + i);
       this.drawHeader(i + 1, total);
+      this.drawSignoffBand();
       this.drawFooter(i + 1, total);
     }
     this.doc.flushPages();
+  }
+
+  /**
+   * Optional controlled page-bottom sign-off band (e.g. PRODUCTION ENGG |
+   * QUALITY ANALYSIS) repeated on every page, matching the legacy printed BMR.
+   */
+  private drawSignoffBand(): void {
+    const footer = (this.document.footer ?? {}) as Record<string, any>;
+    if (footer.signoffEnabled !== true) return;
+    const labels = (Array.isArray(footer.signoffLabels) ? footer.signoffLabels : [])
+      .map((l: unknown) => safeText(l ?? '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    if (labels.length === 0) return;
+    const height = num(footer.signoffHeight, 20) * MM;
+    const left = this.marginLeft;
+    const width = this.contentWidth;
+    const bottom = this.pageH - this.marginBottom;
+    const top = bottom - height;
+    const { doc } = this;
+    doc.save();
+    doc.lineWidth(0.8).strokeColor('#14212b').rect(left, top, width, height).stroke();
+    const split = top + height * 0.57;
+    doc.lineWidth(0.6).moveTo(left, split).lineTo(left + width, split).stroke();
+    const colW = width / labels.length;
+    for (let i = 1; i < labels.length; i += 1) {
+      const x = left + colW * i;
+      doc.moveTo(x, top).lineTo(x, bottom).stroke();
+    }
+    doc.font(resolveFont(undefined, true, false)).fontSize(8.2).fillColor('#14212b');
+    labels.forEach((label: string, i: number) => {
+      const x = left + colW * i;
+      const y = split + Math.min(11, (bottom - split - 8) / 2);
+      doc.text(label.toUpperCase(), x + 5.5, y, {
+        width: colW - 11,
+        align: 'left',
+        lineBreak: false,
+      });
+    });
+    doc.restore();
   }
 
   private drawHeader(pageNo: number, totalPages: number): void {

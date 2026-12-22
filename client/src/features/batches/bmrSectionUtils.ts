@@ -46,7 +46,94 @@ export const LOCKED_STATUSES = new Set([
   'REJECTED',
 ]);
 
-export type SignatureRole = 'DONE_BY' | 'CHECKED_BY';
+export interface SignRole {
+  id: string;
+  label: string;
+  userId?: string;
+}
+
+export const BUILTIN_SIGN_ROLE_LABELS: Record<string, string> = {
+  DONE_BY: 'Done By',
+  CHECKED_BY: 'Checked By',
+};
+
+export function defaultSignRoleLabel(id: string): string {
+  if (BUILTIN_SIGN_ROLE_LABELS[id]) return BUILTIN_SIGN_ROLE_LABELS[id];
+  return (
+    id
+      .replace(/^ROLE_/, '')
+      .split('_')
+      .filter(Boolean)
+      .map((p) => p.charAt(0) + p.slice(1).toLowerCase())
+      .join(' ') || 'Sign-Off'
+  );
+}
+
+export function sanitizeSignRoleId(value: string): string {
+  const raw = String(value ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+  if (!raw) return '';
+  return /^[0-9]/.test(raw) ? `ROLE_${raw}` : raw;
+}
+
+export function normalizeRoleText(value: string): string {
+  return String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Resolve which configured sign-off role a signature element belongs to. */
+export function signatureRoleOf(el: SnapEl, roles: SignRole[]): string | null {
+  const explicit = String(el?.props?.signatureRole ?? '').trim().toUpperCase();
+  const label = String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
+  const norm = normalizeRoleText(label);
+  // An explicitly configured custom sign-off role whose label matches the
+  // element takes precedence over the legacy built-in signatureRole mapping.
+  if (norm) {
+    const customMatch = roles.find(
+      (r) => r.id !== 'DONE_BY' && r.id !== 'CHECKED_BY' && normalizeRoleText(r.label) === norm,
+    );
+    if (customMatch) return customMatch.id;
+  }
+  if (explicit && roles.some((r) => r.id === explicit)) return explicit;
+  if (!norm) return null;
+  const exact = roles.find((r) => normalizeRoleText(r.label) === norm);
+  if (exact) return exact.id;
+  const idMatch = roles.find((r) => normalizeRoleText(r.id.replace(/^ROLE_/, '')) === norm);
+  if (idMatch) return idMatch.id;
+  // Legacy fallback for templates saved before roles were configurable.
+  if (roles.some((r) => r.id === 'CHECKED_BY') && /check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) {
+    return 'CHECKED_BY';
+  }
+  if (roles.some((r) => r.id === 'DONE_BY') && /done/i.test(label)) return 'DONE_BY';
+  return null;
+}
+
+export function roleLabelOf(roles: SignRole[], roleId: string): string {
+  return roles.find((r) => r.id === roleId)?.label || defaultSignRoleLabel(roleId);
+}
+
+/** Match a table column key/label to a configured role id. */
+export function columnRoleId(col: { key?: string; label?: string }, roles: SignRole[]): string | null {
+  const text = `${String(col?.key ?? '')} ${String(col?.label ?? '')}`;
+  const hay = normalizeRoleText(text);
+  for (const role of roles) {
+    const label = normalizeRoleText(role.label);
+    const idText = normalizeRoleText(role.id.replace(/^ROLE_/, ''));
+    if (label && hay.includes(label)) return role.id;
+    if (idText && hay.includes(idText)) return role.id;
+  }
+  const raw = text.toLowerCase();
+  if (roles.some((r) => r.id === 'CHECKED_BY') && /(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(raw)) {
+    return 'CHECKED_BY';
+  }
+  if (roles.some((r) => r.id === 'DONE_BY') && /(^|[\s_])done[\s_]+by([\s_]|$)/.test(raw)) {
+    return 'DONE_BY';
+  }
+  return null;
+}
 
 export function walkElements(elements: SnapEl[] | undefined, out: SnapEl[]) {
   for (const el of elements ?? []) {
@@ -86,18 +173,6 @@ export function isManualTable(el: SnapEl): boolean {
 
 export function isEditableImage(el: SnapEl): boolean {
   return IMAGE_TYPES.has(el.type);
-}
-
-export function signatureRoleOf(el: SnapEl): SignatureRole {
-  const explicit = String(el?.props?.signatureRole ?? '').toUpperCase();
-  if (explicit === 'DONE_BY' || explicit === 'CHECKED_BY') return explicit as SignatureRole;
-  const label = String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
-  if (/check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) return 'CHECKED_BY';
-  return 'DONE_BY';
-}
-
-export function roleLabel(role: SignatureRole): string {
-  return role === 'DONE_BY' ? 'Done By' : 'Checked By';
 }
 
 export function formatRowNumber(value: number, format?: string): string {

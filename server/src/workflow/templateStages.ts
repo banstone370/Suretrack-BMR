@@ -1,13 +1,16 @@
 import type { IBatch } from '../models/Batch.js';
 import { RecordLockState } from '../types/enums.js';
+import { normalizeSignRoles, type LegacySignatureMode, type SignRoleDef } from '../services/bmrSignRoles.js';
 
-export type TemplateSignatureMode = 'DONE_BY' | 'CHECKED_BY' | 'BOTH';
+export type TemplateSignatureMode = LegacySignatureMode;
+export interface TemplateSignRole extends SignRoleDef {}
 
 export function normalizeSignatureMode(value: unknown): TemplateSignatureMode {
   return value === 'DONE_BY' || value === 'CHECKED_BY' || value === 'BOTH' ? value : 'BOTH';
 }
 
-export function requiredSignatureRoles(mode: TemplateSignatureMode): Array<'DONE_BY' | 'CHECKED_BY'> {
+/** Legacy helper retained for callers that still only know a signature mode. */
+export function requiredSignatureRoles(mode: TemplateSignatureMode): string[] {
   if (mode === 'DONE_BY') return ['DONE_BY'];
   if (mode === 'CHECKED_BY') return ['CHECKED_BY'];
   return ['DONE_BY', 'CHECKED_BY'];
@@ -19,15 +22,19 @@ export interface TemplateStageInfo {
   title: string;
   order: number;
   signatureMode: TemplateSignatureMode;
+  signRoles: SignRoleDef[];
+  requiredRoles: string[];
   defaultDoneByUserId?: string;
   defaultCheckedByUserId?: string;
 }
 
-export interface ProcessStageView extends TemplateStageInfo {
+export interface ProcessStageView extends Omit<TemplateStageInfo, 'signRoles'> {
   label: string;
   state: 'complete' | 'current' | 'upcoming';
   lockState: string;
-  requiredRoles: Array<'DONE_BY' | 'CHECKED_BY'>;
+  signRoles: Array<{ id: string; label: string }>;
+  roleAssignments: Record<string, string>;
+  roleSignatures: Record<string, Record<string, unknown>>;
   completedAt?: string;
   completedByName?: string;
   completedByRole?: string;
@@ -43,19 +50,14 @@ export interface ProcessStageView extends TemplateStageInfo {
 
 interface TemplateSnapshotLike {
   document?: {
-    sections?: Array<{
-      id?: string;
-      key?: string;
-      title?: string;
-      signatureMode?: string;
-      doneByUserId?: string;
-      checkedByUserId?: string;
-    }>;
+    sections?: Array<Record<string, unknown>>;
   };
 }
 
 /** Ordered sections of the snapshotted BMR document (one process stage per section). */
-export function templateSectionsForBatch(batch: IBatch): TemplateStageInfo[] {
+export function templateSectionsForBatch(
+  batch: { bmrTemplateSnapshot?: TemplateSnapshotLike },
+): TemplateStageInfo[] {
   const snap = batch.bmrTemplateSnapshot as TemplateSnapshotLike | undefined;
   const sections = snap?.document?.sections;
   if (!Array.isArray(sections) || sections.length === 0) return [];
@@ -65,15 +67,25 @@ export function templateSectionsForBatch(batch: IBatch): TemplateStageInfo[] {
     const id = String(raw?.id ?? '').trim() || `sec_${index + 1}`;
     const uniqueId = seen.has(id) ? `${id}_${index + 1}` : id;
     seen.add(uniqueId);
-    const signatureMode = normalizeSignatureMode(raw?.signatureMode);
+    const signRoles = normalizeSignRoles(raw ?? {});
+    const legacyMode =
+      signRoles.length === 1 && signRoles[0].id === 'DONE_BY'
+        ? 'DONE_BY'
+        : signRoles.length === 1 && signRoles[0].id === 'CHECKED_BY'
+          ? 'CHECKED_BY'
+          : 'BOTH';
+    const defaultDoneByUserId = signRoles.find((r) => r.id === 'DONE_BY')?.userId;
+    const defaultCheckedByUserId = signRoles.find((r) => r.id === 'CHECKED_BY')?.userId;
     out.push({
       sectionId: uniqueId,
       key: uniqueId,
       title: String(raw?.title ?? '').trim() || `Section ${index + 1}`,
       order: index,
-      signatureMode,
-      ...(raw?.doneByUserId ? { defaultDoneByUserId: String(raw.doneByUserId) } : {}),
-      ...(raw?.checkedByUserId ? { defaultCheckedByUserId: String(raw.checkedByUserId) } : {}),
+      signatureMode: legacyMode,
+      signRoles,
+      requiredRoles: signRoles.map((r) => r.id),
+      ...(defaultDoneByUserId ? { defaultDoneByUserId } : {}),
+      ...(defaultCheckedByUserId ? { defaultCheckedByUserId } : {}),
     });
   });
   return out;
@@ -85,8 +97,57 @@ export function templateStageRecord(batch: IBatch, sectionId: string): Record<st
   return { ...(records[sectionId] ?? {}) };
 }
 
+function legacyAssignmentKey(roleId: string): 'doneByUserId' | 'checkedByUserId' | '' {
+  if (roleId === 'DONE_BY') return 'doneByUserId';
+  if (roleId === 'CHECKED_BY') return 'checkedByUserId';
+  return '';
+}
+
+function legacySignatureKey(roleId: string): 'doneBy' | 'checkedBy' | '' {
+  if (roleId === 'DONE_BY') return 'doneBy';
+  if (roleId === 'CHECKED_BY') return 'checkedBy';
+  return '';
+}
+
+export function resolveRoleAssignment(
+  record: Record<string, any>,
+  role: SignRoleDef,
+): string {
+  const map =
+    record?.signerAssignments && typeof record.signerAssignments === 'object'
+      ? (record.signerAssignments as Record<string, unknown>)
+      : {};
+  if (Object.prototype.hasOwnProperty.call(map, role.id)) {
+    return String(map[role.id] ?? '');
+  }
+  const legacyKey = legacyAssignmentKey(role.id);
+  if (legacyKey && record?.[legacyKey] !== undefined && record?.[legacyKey] !== null) {
+    return String(record[legacyKey] ?? '');
+  }
+  return String(role.userId ?? '');
+}
+
+export function resolveRoleSignature(
+  record: Record<string, any>,
+  roleId: string,
+): Record<string, unknown> | undefined {
+  const sigs =
+    record?.roleSignatures && typeof record.roleSignatures === 'object'
+      ? (record.roleSignatures as Record<string, unknown>)
+      : {};
+  const direct = sigs[roleId];
+  if (direct !== undefined && direct !== null) {
+    return typeof direct === 'object' ? (direct as Record<string, unknown>) : undefined;
+  }
+  const legacyKey = legacySignatureKey(roleId);
+  if (legacyKey && record?.[legacyKey] && typeof record[legacyKey] === 'object') {
+    return record[legacyKey] as Record<string, unknown>;
+  }
+  return undefined;
+}
+
 /** Build the computed process-stage list + timeline + progress for a batch. */
-export function templateWorkflow(batch: IBatch): {
+export function templateWorkflow(batch: Pick<IBatch, 'bmrTemplateSnapshot' | 'stages'>): {
   templateStagesEnabled: boolean;
   processStages: ProcessStageView[];
   timeline: Array<{ key: string; label: string; state: 'complete' | 'current' | 'upcoming' }>;
@@ -112,27 +173,30 @@ export function templateWorkflow(batch: IBatch): {
     const sig = (rec.signature && typeof rec.signature === 'object'
       ? rec.signature
       : {}) as Record<string, unknown>;
-    const doneBy = rec.doneBy && typeof rec.doneBy === 'object' ? (rec.doneBy as Record<string, unknown>) : undefined;
-    const checkedBy =
-      rec.checkedBy && typeof rec.checkedBy === 'object' ? (rec.checkedBy as Record<string, unknown>) : undefined;
-    const resolveAssignee = (key: string, fallback?: string): string =>
-      rec[key] !== undefined && rec[key] !== null ? String(rec[key] || '') : String(fallback ?? '');
-    const requiredRoles = requiredSignatureRoles(section.signatureMode);
-    const doneByUserId = requiredRoles.includes('DONE_BY')
-      ? resolveAssignee('doneByUserId', section.defaultDoneByUserId)
-      : '';
-    const checkedByUserId = requiredRoles.includes('CHECKED_BY')
-      ? resolveAssignee('checkedByUserId', section.defaultCheckedByUserId)
-      : '';
     const thrownBy = rec.thrownBackBy && typeof rec.thrownBackBy === 'object'
       ? (rec.thrownBackBy as Record<string, unknown>)
       : undefined;
+
+    const roleAssignments: Record<string, string> = {};
+    const roleSignatures: Record<string, Record<string, unknown>> = {};
+    for (const role of section.signRoles) {
+      roleAssignments[role.id] = resolveRoleAssignment(rec, role);
+      const roleSig = resolveRoleSignature(rec, role.id);
+      if (roleSig) roleSignatures[role.id] = roleSig;
+    }
+    const doneBy = roleSignatures.DONE_BY;
+    const checkedBy = roleSignatures.CHECKED_BY;
+    const doneByUserId = roleAssignments.DONE_BY;
+    const checkedByUserId = roleAssignments.CHECKED_BY;
+
     return {
       ...section,
+      signRoles: section.signRoles.map(({ id, label }) => ({ id, label })),
       label: section.title,
       state,
       lockState,
-      requiredRoles,
+      roleAssignments,
+      roleSignatures,
       ...(rec.completedAt ? { completedAt: new Date(String(rec.completedAt)).toISOString() } : {}),
       ...(sig.name ? { completedByName: String(sig.name) } : {}),
       ...(sig.role ? { completedByRole: String(sig.role) } : {}),
@@ -156,16 +220,36 @@ export function templateWorkflow(batch: IBatch): {
 }
 
 /** Initial per-section stage records stored with the batch at creation. */
-export function initialTemplateStages(batch: Pick<IBatch, 'bmrTemplateSnapshot'>): Record<string, unknown> {
-  const sections = templateSectionsForBatch(batch as IBatch);
+export function initialTemplateStages(
+  batchOrSections:
+    | { bmrTemplateSnapshot?: TemplateSnapshotLike }
+    | { document?: { sections?: Array<Record<string, unknown>> } }
+    | Array<Record<string, unknown>>,
+): Record<string, unknown> {
+  const sections = Array.isArray(batchOrSections)
+    ? templateSectionsForBatch({ bmrTemplateSnapshot: { document: { sections: batchOrSections } } })
+    : 'bmrTemplateSnapshot' in batchOrSections
+      ? templateSectionsForBatch(batchOrSections)
+      : templateSectionsForBatch({
+          bmrTemplateSnapshot: batchOrSections as TemplateSnapshotLike,
+        });
   return Object.fromEntries(
-    sections.map((s) => [
-      s.sectionId,
-      {
-        lockState: RecordLockState.OPEN,
-        ...(s.defaultDoneByUserId ? { doneByUserId: s.defaultDoneByUserId } : {}),
-        ...(s.defaultCheckedByUserId ? { checkedByUserId: s.defaultCheckedByUserId } : {}),
-      },
-    ]),
+    sections.map((s) => {
+      const assignments: Record<string, string> = {};
+      for (const role of s.signRoles) {
+        if (role.userId) assignments[role.id] = role.userId;
+      }
+      const doneByUserId = s.signRoles.find((r) => r.id === 'DONE_BY')?.userId ?? '';
+      const checkedByUserId = s.signRoles.find((r) => r.id === 'CHECKED_BY')?.userId ?? '';
+      return [
+        s.sectionId,
+        {
+          lockState: RecordLockState.OPEN,
+          ...(Object.keys(assignments).length > 0 ? { signerAssignments: assignments } : {}),
+          ...(doneByUserId ? { doneByUserId } : {}),
+          ...(checkedByUserId ? { checkedByUserId } : {}),
+        },
+      ];
+    }),
   );
 }

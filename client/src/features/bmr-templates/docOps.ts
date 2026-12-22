@@ -228,6 +228,10 @@ export function newSection(index: number): BmrSection {
     key: `SECTION_${index + 1}`,
     title: `New Section ${index + 1}`,
     signatureMode: 'BOTH',
+    signRoles: [
+      { id: 'DONE_BY', label: 'Done By', userId: '' },
+      { id: 'CHECKED_BY', label: 'Checked By', userId: '' },
+    ],
     doneByUserId: '',
     checkedByUserId: '',
     hidden: false,

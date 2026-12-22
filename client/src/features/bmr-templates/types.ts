@@ -10,6 +10,12 @@ export interface BmrElement {
 
 export type BmrSectionSignatureMode = 'DONE_BY' | 'CHECKED_BY' | 'BOTH';
 
+export interface BmrSignRole {
+  id: string;
+  label: string;
+  userId?: string;
+}
+
 export interface BmrSection {
   id: string;
   key: string;
@@ -21,6 +27,8 @@ export interface BmrSection {
   padding?: number;
   condition?: { field: string; operator: string; value?: string };
   signatureMode?: BmrSectionSignatureMode;
+  /** Ordered customizable sign-off roles (e.g. DONE_BY, CHECKED_BY, VERIFIED_BY). */
+  signRoles?: BmrSignRole[];
   doneByUserId?: string;
   checkedByUserId?: string;
   elements: BmrElement[];
