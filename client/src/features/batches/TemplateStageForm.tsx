@@ -22,10 +22,14 @@ import {
   blankTableRow,
   cleanBmrData,
   errMessage,
+  hasFixedDefault,
   imageUrlOf,
   isManualField,
   isManualTable,
+  isRowsFromColumnMatch,
+  isSectionInstructionElement,
   isSignatureTableColumn,
+  isTemplateAssignedRole,
   resolveTableView,
   roleLabelOf,
   sectionElements,
@@ -33,6 +37,7 @@ import {
   type SignRole,
   type SnapEl,
 } from './bmrSectionUtils';
+import { stripHtmlToText } from '../bmr-templates/resolve';
 
 interface Props {
   batch: BatchDetail;
@@ -47,6 +52,18 @@ const inputCls =
 function userDisplay(u: UserOption | undefined): string {
   if (!u) return '';
   return `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
+}
+
+function cellDisplayValue(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'object') {
+    const obj = value as Record<string, any>;
+    const label = obj.name ?? obj.label ?? obj.title ?? obj.value;
+    if (label !== undefined && label !== null && typeof label !== 'object') return String(label);
+    return '';
+  }
+  return String(value);
 }
 
 export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
@@ -73,12 +90,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const role of roles) {
-      const assigned =
+      const templateAssigned = String(role.userId ?? '').trim();
+      const fallback =
         stage.roleAssignments?.[role.id] ??
         (role.id === 'DONE_BY' ? stage.doneByUserId : role.id === 'CHECKED_BY' ? stage.checkedByUserId : '') ??
-        role.userId ??
         '';
-      next[role.id] = assigned;
+      next[role.id] = templateAssigned || fallback;
     }
     setAssignments(next);
   }, [roles, stage.roleAssignments, stage.doneByUserId, stage.checkedByUserId]);
@@ -97,6 +114,9 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     return undefined;
   };
   const roleAssignedId = (roleId: string): string => {
+    const role = roles.find((r) => r.id === roleId);
+    const templateAssigned = String(role?.userId ?? '').trim();
+    if (templateAssigned) return templateAssigned;
     if (assignments[roleId] !== undefined) return assignments[roleId];
     if (roleId === 'DONE_BY') return stage.doneByUserId ?? '';
     if (roleId === 'CHECKED_BY') return stage.checkedByUserId ?? '';
@@ -113,7 +133,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   const entriesLocked = signedCount > 0;
   const awaitingReview = signedCount > 0 && signedCount < roles.length;
   const editable = !locked && !isComplete && !entriesLocked && (isAdmin || isEditor || firstRoleAssigned);
-  const canAssign = !locked && isAdmin && !isComplete;
+  const editableAssignRoles = roles.filter((role) => !isTemplateAssignedRole(role));
+  const canAssign = !locked && isAdmin && !isComplete && editableAssignRoles.length > 0;
   const canThrowback =
     !locked &&
     !isComplete &&
@@ -124,9 +145,25 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   const firstRoleLabel = firstRole ? roleLabelOf(roles, firstRole.id) : 'first signer';
 
   const doc = batch.bmrTemplateSnapshot?.document as
-    | { sections?: Array<{ id: string; title?: string; elements?: SnapEl[] }> }
+    | {
+        sections?: Array<{
+          id: string;
+          title?: string;
+          instructions?: string;
+          elements?: SnapEl[];
+        }>;
+      }
     | undefined;
   const elements = useMemo(() => sectionElements(doc, sectionId), [doc, sectionId]);
+  const sectionDef = useMemo(
+    () => (doc?.sections ?? []).find((s) => String(s.id) === String(sectionId)),
+    [doc, sectionId],
+  );
+  const sectionInstructions = String(sectionDef?.instructions ?? '').trim();
+  const instructionElements = useMemo(
+    () => elements.filter((el) => isSectionInstructionElement(el)),
+    [elements],
+  );
   const manualFields = useMemo(() => elements.filter(isManualField), [elements]);
   const manualTables = useMemo(() => elements.filter(isManualTable), [elements]);
   const imageElements = useMemo(() => elements.filter((el) => IMAGE_TYPES.has(el.type)), [elements]);
@@ -175,9 +212,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
 
   const assign = useMutation({
     mutationFn: async () => {
+      const roleAssignments = Object.fromEntries(
+        editableAssignRoles.map((r) => [r.id, assignments[r.id] || null]),
+      );
       const { data: res } = await api.put<ApiResponse<BatchDetail>>(
         `/batches/${batch.id}/template-stages/${sectionId}/assign`,
-        { roleAssignments: Object.fromEntries(roles.map((r) => [r.id, assignments[r.id] || null])) },
+        { roleAssignments },
       );
       return res.data;
     },
@@ -327,7 +367,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               {roles.length > 1
                 ? `Sign-off roles sign in sequence. Entries stay editable until the first sign-off, then become read-only; later roles can sign or throw back to ${firstRoleLabel}.`
                 : 'Mandatory fields must be completed before signing.'}{' '}
-              Administrators can sign any enabled role and override the assigned user.
+              Administrators can sign any enabled role. Signers assigned in the BMR template are locked and cannot be
+              reassigned or unassigned from batch filling.
             </p>
           </div>
           {canThrowback && (
@@ -356,6 +397,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             const sig = roleSig(role.id);
             const assignedId = roleAssignedId(role.id);
             const assignedUser = userMap.get(assignedId);
+            const templateAssigned = isTemplateAssignedRole(role);
             const waitingForPrevious =
               roleIndex > 0 && !roles.slice(0, roleIndex).every((r) => Boolean(roleSig(r.id)?.name));
             const previousLabel = roleIndex > 0 ? roleLabelOf(roles, roles[roleIndex - 1].id) : '';
@@ -373,7 +415,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     </span>
                   )}
                 </div>
-                {canAssign ? (
+                {canAssign && !templateAssigned ? (
                   <label className="block space-y-1">
                     <span className="block text-[10px] font-medium uppercase tracking-wide text-muted">
                       Assigned user
@@ -394,13 +436,20 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     </select>
                   </label>
                 ) : (
-                  <p className="text-xs text-slate-700">
-                    {assignedId
-                      ? assignedUser
-                        ? userDisplay(assignedUser)
-                        : `Assigned user ${assignedId}`
-                      : 'Unassigned (admin signs)'}
-                  </p>
+                  <div className="space-y-0.5">
+                    <p className="text-xs text-slate-700">
+                      {assignedId
+                        ? assignedUser
+                          ? userDisplay(assignedUser)
+                          : `Assigned user ${assignedId}`
+                        : 'Unassigned (admin signs)'}
+                    </p>
+                    {templateAssigned && (
+                      <p className="text-[10px] font-medium text-sky-700">
+                        Assigned in BMR template — locked in batch filling
+                      </p>
+                    )}
+                  </div>
                 )}
                 {sig?.name ? (
                   <p className="text-[11px] leading-5 text-slate-700">
@@ -454,7 +503,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               assignment
             </button>
             <span className="text-[10px] text-muted">
-              Changing an assigned signer clears an existing signature for that role.
+              Only roles not assigned in the BMR template can be reassigned in batch filling. Changing an assigned
+              signer clears an existing signature for that role.
             </span>
           </div>
         )}
@@ -471,6 +521,55 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           </div>
         </div>
 
+        {(sectionInstructions || instructionElements.length > 0) && (
+          <div className="mt-3 space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-sky-800">Section instructions</p>
+            {sectionInstructions && (
+              <p className="whitespace-pre-wrap text-[11px] leading-5 text-slate-700">{sectionInstructions}</p>
+            )}
+            {instructionElements.map((el, idx) => {
+              const p = el.props ?? {};
+              const alignClass =
+                p.align === 'center' ? 'text-center' : p.align === 'right' ? 'text-right' : '';
+              if (el.type === 'bulletList' || el.type === 'numberedList') {
+                const items = Array.isArray(p.items)
+                  ? p.items.map((item: unknown) => String(item ?? '')).filter(Boolean)
+                  : [];
+                if (items.length === 0) return null;
+                const listClass = `space-y-0.5 pl-5 text-[11px] leading-5 text-slate-700 ${alignClass}`;
+                return el.type === 'numberedList' ? (
+                  <ol key={`${el.id}-${idx}`} className={`list-decimal ${listClass}`}>
+                    {items.map((item: string, i: number) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ol>
+                ) : (
+                  <ul key={`${el.id}-${idx}`} className={`list-disc ${listClass}`}>
+                    {items.map((item: string, i: number) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                );
+              }
+              const raw = String(p.text ?? p.html ?? '');
+              const text = raw.includes('<') ? stripHtmlToText(raw) : raw;
+              if (!text.trim()) return null;
+              const heading =
+                el.type === 'heading' || el.type === 'subheading' || p.bold === true;
+              return (
+                <p
+                  key={`${el.id}-${idx}`}
+                  className={`whitespace-pre-wrap text-[11px] leading-5 ${
+                    heading ? 'font-semibold text-slate-800' : 'text-slate-700'
+                  } ${p.underline ? 'underline' : ''} ${alignClass}`}
+                >
+                  {text}
+                </p>
+              );
+            })}
+          </div>
+        )}
+
         {manualFields.length === 0 && manualTables.length === 0 && imageElements.length === 0 && (
           <p className="mt-3 rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-muted">
             This section has no manual fields, tables or images. Its content is populated automatically from batch data.
@@ -486,25 +585,52 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 const url = imageUrlOf(el, data);
                 const uploaded = data[el.id] && typeof data[el.id] === 'object' ? data[el.id] : undefined;
                 const isUploading = upload.isPending && upload.variables?.elementId === el.id;
+                const requiredImage = p.required === true;
                 return (
-                  <div key={el.id} className="space-y-2 rounded-xl border border-line bg-surface/40 p-3">
+                  <div
+                    key={el.id}
+                    className={`space-y-2 rounded-xl border bg-surface/40 p-3 ${
+                      requiredImage && !url ? 'border-rose-300' : 'border-line'
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
                         {String(p.label || p.alt || p.placeholder || el.type)}
+                        {requiredImage ? <span className="text-rose-600"> *</span> : null}
                       </p>
-                      {uploaded && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                          Uploaded
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        {requiredImage && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              url
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {url ? 'Required · added' : 'Required'}
+                          </span>
+                        )}
+                        {uploaded && (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            Uploaded
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex min-h-[110px] items-center justify-center overflow-hidden rounded-lg border border-dashed border-line bg-white p-2">
                       {url ? (
                         <img src={url} alt={String(p.label || 'Section image')} className="max-h-48 object-contain" />
                       ) : (
-                        <span className="text-[11px] text-muted">No image uploaded</span>
+                        <span className={`text-[11px] ${requiredImage ? 'font-medium text-rose-600' : 'text-muted'}`}>
+                          {requiredImage ? 'Required image not uploaded' : 'No image uploaded'}
+                        </span>
                       )}
                     </div>
+                    {requiredImage && !url && (
+                      <p className="text-[10px] font-medium text-rose-600">
+                        This image is mandatory. Upload it before signing or completing this section.
+                      </p>
+                    )}
                     {uploaded && (
                       <p className="text-[10px] text-muted">
                         {String(uploaded.originalName ?? 'Image')}
@@ -546,9 +672,10 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               {manualFields.map((el) => {
                 const p = el.props ?? {};
                 const label = String(p.label || el.type);
-                const value = fieldValue(el.id);
+                const fixedDefault = hasFixedDefault(p);
+                const value = fixedDefault ? p.defaultValue : fieldValue(el.id);
                 const type = el.type;
-                const disabled = !editable;
+                const disabled = !editable || fixedDefault;
                 let input: React.ReactNode;
                 if (type === 'checkbox') {
                   input = (
@@ -642,7 +769,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   <label key={el.id} className="block space-y-1">
                     <span className="block text-[10.5px] font-medium text-slate-600">
                       {label}
-                      {p.required === true ? <span className="text-rose-600"> *</span> : null}
+                      {p.required === true && !fixedDefault ? <span className="text-rose-600"> *</span> : null}
+                      {fixedDefault ? (
+                        <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500">
+                          Template (locked)
+                        </span>
+                      ) : null}
                     </span>
                     {input}
                   </label>
@@ -658,11 +790,17 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             {manualTables.map((table) => {
               const p = table.props ?? {};
               const view = resolveTableView(table, data[table.id]);
+              const templateView = resolveTableView(table, undefined);
               const rows = view.rows;
               const dataColumns = view.dataColumns;
-              const rowLocked = p.lockRows === true;
+              const rowsFromColumn = String(p.rowsFromColumn ?? '').trim();
+              const rowLocked = p.lockRows === true || Boolean(rowsFromColumn);
               const canChangeRows = editable && !rowLocked;
               const setRows = (next: Array<Record<string, any>>) => setField(table.id, next);
+              const findColumnDef = (c: { id?: string; key?: string }) =>
+                (Array.isArray(p.columns) ? (p.columns as Array<Record<string, any>>) : []).find(
+                  (pc) => String(pc.key) === String(c.key) || String(pc.id) === String(c.id),
+                );
               return (
                 <div key={table.id} className="overflow-hidden rounded-lg border border-line">
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-[#eef2f5] px-3 py-1.5">
@@ -712,15 +850,17 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                                 </th>
                               );
                             }
-                            const columnDef = p.columns?.find((pc: any) => String(pc.key) === c.key);
-                            const autoFilled = isSignatureTableColumn(
-                              {
-                                key: c.key,
-                                label: columnDef?.label ?? c.label,
-                                type: columnDef?.type ?? c.type,
-                              },
-                              roles,
-                            );
+                            const columnDef = findColumnDef({ id: c.id, key: c.key });
+                            const columnMeta = {
+                              ...(columnDef ?? {}),
+                              id: columnDef?.id ?? c.id,
+                              key: c.key,
+                              label: columnDef?.label ?? c.label,
+                              type: columnDef?.type ?? c.type,
+                            };
+                            const autoFilled = isSignatureTableColumn(columnMeta, roles);
+                            const fixedColumn =
+                              hasFixedDefault(columnDef) || isRowsFromColumnMatch(p, columnMeta);
                             return (
                               <th
                                 key={c.id}
@@ -728,7 +868,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                                 className="border-b border-line px-2 py-1.5 font-semibold"
                               >
                                 {c.label}
-                                {columnDef?.required === true && !autoFilled ? (
+                                {columnDef?.required === true && !autoFilled && !fixedColumn ? (
                                   <span className="text-rose-600"> *</span>
                                 ) : null}
                               </th>
@@ -752,12 +892,24 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                               const val = row?.[key];
                               const ctype = c.type;
                               const options: string[] = Array.isArray(c.options) ? c.options.map(String) : [];
+                              const columnDef = findColumnDef({ id: c.id, key });
+                              const columnMeta = {
+                                ...(columnDef ?? {}),
+                                id: columnDef?.id ?? c.id,
+                                key,
+                                label: columnDef?.label ?? c.label,
+                                type: columnDef?.type ?? c.type,
+                              };
+                              const autoFilled = isSignatureTableColumn(columnMeta, roles);
+                              const generatedColumn = isRowsFromColumnMatch(p, columnMeta);
+                              const fixedColumn =
+                                generatedColumn || hasFixedDefault(columnDef);
                               const isFilledSignature =
                                 val && typeof val === 'object' && ('name' in val || 'signedAt' in val);
-                              return (
-                                <td key={c.id} className="px-1.5 py-1 align-middle">
-                                  {ctype === 'signature' || isFilledSignature ? (
-                                    isFilledSignature ? (
+                              if (autoFilled || isFilledSignature) {
+                                return (
+                                  <td key={c.id} className="px-1.5 py-1 align-middle">
+                                    {isFilledSignature ? (
                                       <span
                                         title={
                                           val.designation
@@ -774,9 +926,34 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                                         ) : null}
                                       </span>
                                     ) : (
-                                      <span className="block px-1.5 py-1 text-[10px] text-muted">—</span>
-                                    )
-                                  ) : ctype === 'checkbox' ? (
+                                      <span
+                                        title="Auto-filled when the assigned role signs off"
+                                        className="block px-1.5 py-1 text-[10px] text-muted"
+                                      >
+                                        —
+                                      </span>
+                                    )}
+                                  </td>
+                                );
+                              }
+                              if (fixedColumn) {
+                                const lockedValue = generatedColumn
+                                  ? templateView.rows[ri]?.[key] ?? val ?? ''
+                                  : columnDef?.defaultValue ?? '';
+                                return (
+                                  <td key={c.id} className="px-1.5 py-1 align-middle">
+                                    <span
+                                      title="Pre-filled by the BMR template and locked in batch filling"
+                                      className="block min-h-[1.35rem] whitespace-pre-wrap rounded bg-slate-50 px-1.5 py-1 text-[10.5px] text-slate-600"
+                                    >
+                                      {cellDisplayValue(lockedValue) || '—'}
+                                    </span>
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td key={c.id} className="px-1.5 py-1 align-middle">
+                                  {ctype === 'checkbox' ? (
                                     <input
                                       type="checkbox"
                                       disabled={!editable}

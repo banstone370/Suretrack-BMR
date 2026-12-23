@@ -175,6 +175,46 @@ export function isManualField(el: SnapEl): boolean {
   return !String(el.props?.binding ?? '').trim();
 }
 
+/** Template prefilled/default value: fixed and read-only while filling a batch. */
+export function hasFixedDefault(obj: Record<string, any> | undefined): boolean {
+  const value = obj?.defaultValue;
+  return value !== undefined && value !== null && String(value) !== '';
+}
+
+/** True when a table column is the source used by "Add rows from column". */
+export function isRowsFromColumnMatch(
+  tableProps: Record<string, any> | undefined,
+  col: { id?: string; key?: string; label?: string },
+): boolean {
+  const source = String(tableProps?.rowsFromColumn ?? '').trim();
+  if (!source) return false;
+  return (
+    source === String(col?.key ?? '') ||
+    source === String(col?.id ?? '') ||
+    source === String(col?.label ?? '')
+  );
+}
+
+/** Template-assigned signer role (`signRoles[].userId`) is locked in batch filling. */
+export function isTemplateAssignedRole(role: { userId?: string } | undefined): boolean {
+  return Boolean(String(role?.userId ?? '').trim());
+}
+
+export const STATIC_SECTION_TEXT_TYPES = new Set([
+  'heading',
+  'subheading',
+  'paragraph',
+  'richText',
+  'instructions',
+  'notes',
+  'bulletList',
+  'numberedList',
+]);
+
+export function isSectionInstructionElement(el: SnapEl): boolean {
+  return STATIC_SECTION_TEXT_TYPES.has(el.type);
+}
+
 export function isManualTable(el: SnapEl): boolean {
   if (el.type !== 'table') return false;
   const src = String(el.props?.dataSource ?? 'manual').trim();

@@ -927,6 +927,20 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
             <Field label="Dynamic image binding (optional)">
               <BindingInput value={p.binding ?? ''} onChange={(v) => wrapPatch({ binding: v })} listId={`bind-${el.id}`} placeholder="e.g. batch.photoUrl or attachments.list" />
             </Field>
+            <label className="flex items-center gap-1.5 text-xs">
+              <input
+                type="checkbox"
+                checked={p.required === true}
+                onChange={(e) => wrapPatch({ required: e.target.checked })}
+              />
+              Required / Mandatory image in batch
+            </label>
+            {p.required === true && (
+              <p className="text-[10px] text-muted">
+                Batch filling shows this image as mandatory and blocks signing/completion until an image is
+                uploaded (unless a template/static or bound image is already provided).
+              </p>
+            )}
           </>
         )}
 

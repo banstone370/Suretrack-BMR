@@ -32,7 +32,7 @@ export interface ProcessStageView extends Omit<TemplateStageInfo, 'signRoles'> {
   label: string;
   state: 'complete' | 'current' | 'upcoming';
   lockState: string;
-  signRoles: Array<{ id: string; label: string }>;
+  signRoles: Array<{ id: string; label: string; userId?: string }>;
   roleAssignments: Record<string, string>;
   roleSignatures: Record<string, Record<string, unknown>>;
   completedAt?: string;
@@ -113,6 +113,10 @@ export function resolveRoleAssignment(
   record: Record<string, any>,
   role: SignRoleDef,
 ): string {
+  // A signer assigned on the BMR template section is controlled by the
+  // template and cannot be overridden/reassigned while filling a batch.
+  const templateAssigned = String(role.userId ?? '').trim();
+  if (templateAssigned) return templateAssigned;
   const map =
     record?.signerAssignments && typeof record.signerAssignments === 'object'
       ? (record.signerAssignments as Record<string, unknown>)
@@ -124,7 +128,7 @@ export function resolveRoleAssignment(
   if (legacyKey && record?.[legacyKey] !== undefined && record?.[legacyKey] !== null) {
     return String(record[legacyKey] ?? '');
   }
-  return String(role.userId ?? '');
+  return '';
 }
 
 export function resolveRoleSignature(
@@ -191,7 +195,11 @@ export function templateWorkflow(batch: Pick<IBatch, 'bmrTemplateSnapshot' | 'st
 
     return {
       ...section,
-      signRoles: section.signRoles.map(({ id, label }) => ({ id, label })),
+      signRoles: section.signRoles.map(({ id, label, userId }) => ({
+        id,
+        label,
+        ...(userId && String(userId).trim() ? { userId: String(userId).trim() } : {}),
+      })),
       label: section.title,
       state,
       lockState,

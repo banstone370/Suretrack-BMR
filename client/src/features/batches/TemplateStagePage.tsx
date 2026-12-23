@@ -121,7 +121,8 @@ export function TemplateStagePage() {
   const assignedIds = new Set<string>();
   for (const role of roles) {
     const assigned =
-      stage.roleAssignments?.[role.id] ??
+      String(role.userId ?? '').trim() ||
+      stage.roleAssignments?.[role.id] ||
       (role.id === 'DONE_BY' ? stage.doneByUserId : role.id === 'CHECKED_BY' ? stage.checkedByUserId : '');
     if (assigned) assignedIds.add(assigned);
   }
