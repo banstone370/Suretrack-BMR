@@ -237,8 +237,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
           {
             key: 'right',
             elements: [
-              fieldEl('bd_size', 'text', 'SIZE', { binding: 'batch.size' }),
-              el('bd_spacer', 'spacer', { height: 17 }),
+              el('bd_spacer', 'spacer', { height: 34 }),
               fieldEl('bd_mfg_date', 'date', 'MFG/STR DATE', { binding: 'batch.manufacturingDate' }),
               fieldEl('bd_expiry_date', 'date', 'EXPIRY DATE', { binding: 'batch.expiryDate' }),
             ],
@@ -258,8 +257,10 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     tableEl(
       'qc_table',
       [
-        ['sr_no', 'Sr. No.', 6, 'text', 'center'],
-        ['process', 'PROCESS', 27],
+        ['sr_no', 'Sr. No.', 6, 'text', 'center', '01.'],
+        // The process names are pre-printed on the controlled form; the batch
+        // user fills only the remaining observation/signature columns.
+        ['process', 'PROCESS', 27, 'text', 'left', 'Hub checking\nBevel checking\nGuide Wire passing\nVisual Inspection:- For Dust, Burrs and Foreign Particles.'],
         ['done_on', 'DONE ON', 10, 'date', 'center'],
         ['start_time', 'START TIME', 10, 'time', 'center'],
         ['end_time', 'END TIME', 10, 'time', 'center'],
@@ -267,7 +268,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         ['done_by', 'DONE BY', 11],
         ['checked_by', 'CHECKED BY', 11],
       ],
-      { rows: 4, minRowHeight: 27 },
+      { rows: 4, rowsFromColumn: 'process', lockRows: true, minRowHeight: 30 },
     ),
   ]);
 
@@ -281,8 +282,9 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     tableEl(
       'rmc_table',
       [
-        ['sr_no', 'Sr. No.', 6, 'text', 'center'],
-        ['raw_material_name', 'RAW MATERIAL NAME', 21],
+        ['sr_no', 'Sr. No.', 6, 'text', 'center', '01.'],
+        // Both material names are pre-printed in the source form's single row.
+        ['raw_material_name', 'RAW MATERIAL NAME', 21, 'textarea', 'left', '1. S.S.\n2. K RESIN'],
         ['batch_no', 'BATCH NO', 10],
         ['quality_checked_on', 'QUALITY CHECKED ON', 12, 'date', 'center'],
         ['quantity_issued_by', 'QUANTITY ISSUED BY', 13],
@@ -290,11 +292,11 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
         ['issued_by', 'ISSUED BY', 14],
         ['checked_by', 'CHECKED BY', 14],
       ],
-      { rows: 2, minRowHeight: 27 },
+      { rows: 1, minRowHeight: 36 },
     ),
   ]);
 
-  const manufacturing = section('sec_manufacturing_process', 'MANUFACTURING PROCESS', [
+  const manufacturing = section('sec_manufacturing_process', 'MANUFACTURING PROCESS:', [
     headingLine('mfg_instr_heading', 'GENERAL INSTRUCTION FOR MANUFACTURING PROCESS', { align: 'center' }),
     numberedList('mfg_instr_list', [
       'Ensure removal of previous lot material before start of manufacturing process for the next lot.',
@@ -331,7 +333,7 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
     ],
   });
 
-  const inprocessQc = section('sec_inprocess_quality_checking', 'INPROCESS QUALITY CHECKING', [
+  const inprocessQc = section('sec_inprocess_quality_checking', 'INPROCESS QUALITY CHECKING:', [
     tableEl(
       'ipqc_table',
       [
@@ -593,12 +595,12 @@ export function buildIntroducerNeedleBmrDocument(labelUrl = INTRODUCER_NEEDLE_LA
       },
     ]),
     headingLine('bp_note_heading', 'Finished goods transfer note number and date'),
-    fieldEl('bp_note_reference', 'text', 'Note No. / Date'),
+    fieldEl('bp_note_reference', 'text', ''),
   ]);
 
   const productLabel = section(
     'sec_lable_of_the_product',
-    'LABLE OF THE PRODUCT',
+    'LABLE OF THE PRODUCT:-',
     [
       el('pl_label_image', 'productLabel', {
         src: labelUrl,
@@ -906,6 +908,28 @@ function documentNeedsAutoSrNoUpgrade(document: Record<string, any> | undefined)
   );
 }
 
+function documentNeedsPrintedTableContentUpgrade(document: Record<string, any> | undefined): boolean {
+  if (!document) return true;
+  const elements: any[] = [];
+  for (const section of Array.isArray(document.sections) ? document.sections : []) {
+    collectDocElements(section?.elements, elements);
+  }
+  const tables = elements.filter((el) => el.type === 'table');
+  const tableById = (id: string) => tables.find((t) => t.id === id);
+  const columnDefault = (table: any, key: string) =>
+    String(
+      (Array.isArray(table?.props?.columns) ? table.props.columns : []).find(
+        (c: any) => String(c?.key ?? '') === key,
+      )?.defaultValue ?? '',
+    );
+  const qc = tableById('qc_table');
+  const rmc = tableById('rmc_table');
+  const qcPrinted =
+    qc?.props?.rowsFromColumn === 'process' && columnDefault(qc, 'process').includes('Hub checking');
+  const rmcPrinted = columnDefault(rmc, 'raw_material_name').includes('K RESIN');
+  return !qcPrinted || !rmcPrinted;
+}
+
 async function upgradePublishedTemplateInPlace(
   template: IBMRTemplate,
   actor: AuthUser,
@@ -913,7 +937,9 @@ async function upgradePublishedTemplateInPlace(
 ): Promise<boolean> {
   if (template.status !== 'PUBLISHED') return false;
   const document = buildIntroducerNeedleBmrDocument();
-  if (!documentNeedsAutoSrNoUpgrade(template.document)) return false;
+  const needsAutoSrNo = documentNeedsAutoSrNoUpgrade(template.document);
+  const needsPrintedContent = documentNeedsPrintedTableContentUpgrade(template.document);
+  if (!needsAutoSrNo && !needsPrintedContent) return false;
 
   // Supersede the old published snapshot and create a new published snapshot
   // with the upgraded document. Existing batches keep their captured snapshot.
@@ -932,7 +958,12 @@ async function upgradePublishedTemplateInPlace(
     status: 'PUBLISHED',
     name: template.name,
     document: JSON.parse(JSON.stringify(document)),
-    changeNote: 'Automatic Sr. No. table columns, rows-from-column defaults and section signature roles',
+    changeNote: [
+      needsAutoSrNo ? 'Automatic Sr. No. table columns, rows-from-column defaults and section signature roles' : '',
+      needsPrintedContent ? 'Pre-printed table content from controlled form (QC process steps and raw material names)' : '',
+    ]
+      .filter(Boolean)
+      .join('; '),
     createdBy: adminId,
     createdByName: actor.name,
     publishedBy: adminId,
@@ -953,7 +984,9 @@ async function upgradePublishedTemplateInPlace(
     oldValue: { version: nextVersion - 1 },
     newValue: {
       version: nextVersion,
-      change: 'auto Sr. No. columns + signature roles',
+      change: needsPrintedContent && !needsAutoSrNo
+        ? 'pre-printed table content from controlled form'
+        : 'auto Sr. No. columns + signature roles + pre-printed table content',
       docId: template.docId,
       issueNo: template.issueNo,
       revisionNo: template.revisionNo,
