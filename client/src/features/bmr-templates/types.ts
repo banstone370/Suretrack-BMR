@@ -44,6 +44,10 @@ export interface BmrDocument {
   };
   header: Record<string, any>;
   footer: Record<string, any>;
+  settings?: {
+    /** When true, ETO/sterilization BMR sections can select an ETO cartridge batch and consume stock. */
+    etoStockEnabled?: boolean;
+  };
   sections: BmrSection[];
 }
 

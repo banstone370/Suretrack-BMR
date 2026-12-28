@@ -7,6 +7,13 @@ export type EtoCartridgeStatus =
   | 'EXPIRED'
   | 'QUARANTINE';
 
+export interface IEtoCartridgeUsedByBatch {
+  batchId: Types.ObjectId;
+  batchNo?: string;
+  sectionId: string;
+  usedAt: Date;
+}
+
 export interface IEtoCartridge extends Document {
   cartridgeBatchNo: string;
   manufacturer: string;
@@ -14,12 +21,26 @@ export interface IEtoCartridge extends Document {
   expiryDate: Date;
   quantityGrams: number;
   quantityRemainingGrams: number;
+  /** Number of batch uses remaining from this cartridge/batch (one unit per batch section). */
+  stockQuantity: number;
+  /** Ledger of batch sections that consumed one stock unit from this cartridge. */
+  usedByBatches: IEtoCartridgeUsedByBatch[];
   status: EtoCartridgeStatus;
   usedForBatchId?: Types.ObjectId;
   usedDate?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const usedByBatchSchema = new Schema<IEtoCartridgeUsedByBatch>(
+  {
+    batchId: { type: Schema.Types.ObjectId, ref: 'Batch', required: true },
+    batchNo: String,
+    sectionId: { type: String, required: true },
+    usedAt: { type: Date, default: () => new Date() },
+  },
+  { _id: false },
+);
 
 const etoCartridgeSchema = new Schema<IEtoCartridge>(
   {
@@ -29,6 +50,11 @@ const etoCartridgeSchema = new Schema<IEtoCartridge>(
     expiryDate: { type: Date, required: true },
     quantityGrams: { type: Number, required: true, min: 0 },
     quantityRemainingGrams: { type: Number, required: true, min: 0 },
+    // No schema default: legacy documents that predate stock tracking must be
+    // detected and normalised by the controller/service instead of silently
+    // being hydrated as stock 1 even when their status is USED.
+    stockQuantity: { type: Number, min: 0 },
+    usedByBatches: { type: [usedByBatchSchema], default: () => [] },
     status: {
       type: String,
       enum: ['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED', 'QUARANTINE'],

@@ -10,6 +10,7 @@ build/
 client/dist/
 server/dist/
 server/uploads/
+server/backups/
 .vscode/
 .idea/
 .vercel/

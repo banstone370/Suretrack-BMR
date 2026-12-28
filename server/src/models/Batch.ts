@@ -44,6 +44,7 @@ export interface IBatch extends Document {
       sopRef: string;
       allowedRange?: { min: number; max: number };
     };
+    sealingModes?: Array<{ mode: string; temperatureC: number; sopRef: string }>;
     sterilizationParams: {
       temperatureC: number;
       durationHours: number;

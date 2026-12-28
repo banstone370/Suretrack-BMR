@@ -236,6 +236,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       templateVersion: template.version,
       processParamsSnapshot: {
         sealingParams: template.sealingParams,
+        sealingModes: template.sealingModes ?? [],
         sterilizationParams: template.sterilizationParams,
         sterilitySop: template.sterilitySop,
         betSop: template.betSop,
@@ -250,7 +251,6 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
               manufacturingInstruction: template.manufacturingInstruction,
               rawMaterials: (template.rawMaterials ?? []).map((r) => r.name),
               manufacturingSteps: (template.manufacturingSteps ?? []).map((s) => s.step),
-              sealingModes: template.sealingModes ?? [],
               packingType: template.packingType,
               extraSections: template.extraSections ?? [],
               optionalStages,

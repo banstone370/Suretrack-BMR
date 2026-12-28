@@ -164,6 +164,10 @@ export interface DocumentLike {
   page?: Record<string, any>;
   header?: Record<string, any>;
   footer?: Record<string, any>;
+  settings?: {
+    /** When true, ETO/sterilization BMR sections can select an ETO cartridge batch and consume stock. */
+    etoStockEnabled?: boolean;
+  };
   sections?: Array<Record<string, any>>;
   [key: string]: unknown;
 }
@@ -278,6 +282,9 @@ export function emptyDocument(name: string): DocumentLike {
       showPageNumbers: true,
       pageNumberFormat: 'Page {page} of {pages}',
       height: 12,
+    },
+    settings: {
+      etoStockEnabled: false,
     },
     sections: [
       {
@@ -590,6 +597,9 @@ export function normalizeDocument(input: unknown, fallbackName = 'BMR Template')
         : ['PRODUCTION ENGG', 'QUALITY ANALYSIS'],
       signoffHeight: asNumber(footer.signoffHeight, 20, 10, 60),
     },
+    settings: {
+      etoStockEnabled: src.settings?.etoStockEnabled === true,
+    },
     sections: Array.isArray(src.sections) ? src.sections.slice(0, 300).map((s: unknown, i: number) => normalizeSection(s, i)) : [],
   };
 }
@@ -785,6 +795,10 @@ export function buildSampleContext(): Record<string, any> {
     process: {
       sterilizationParams: { temperatureC: 55, durationHours: 4, etoCartridgeGrams: 40, sopRef: 'SOP/MF/008' },
       sealingParams: { temperatureC: 200, sopRef: 'SOP/MF/011', dwellSeconds: 3 },
+      sealingModes: [
+        { mode: 'paper', temperatureC: 200, sopRef: 'SOP/MF/011' },
+        { mode: 'tyvek', temperatureC: 150, sopRef: 'SOP/MF/011' },
+      ],
       sterilitySop: 'SOP/QC/004',
       betSop: 'SOP/QC/005',
       storageCondition: 'Store at Room Temperature',
@@ -874,6 +888,132 @@ export function buildDataContext(params: {
     },
     approvals: {},
   };
+}
+
+// ---------------------------------------------------------------------------
+// SOP placeholder resolution
+// ---------------------------------------------------------------------------
+
+const SOP_PLACEHOLDER_RE = /\{\s*data_sop\s*\}/gi;
+
+function sopPlain(value: string): string {
+  return String(value ?? '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sopModeSurface(mode: string): string {
+  if (mode === 'tyvek') return 'tyvek';
+  if (mode === 'blister') return 'blister';
+  return 'paper';
+}
+
+function pickFirst(...values: unknown[]): string {
+  for (const value of values) {
+    if (value === undefined || value === null) continue;
+    const text = String(value).trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+function sealingSopFor(ctx: Record<string, any>, line: string, generic: boolean): string {
+  const process = (ctx.process ?? {}) as Record<string, any>;
+  const stages = (ctx.stages ?? {}) as Record<string, any>;
+  const modes: Array<Record<string, any>> = Array.isArray(process.sealingModes)
+    ? (process.sealingModes as Array<Record<string, any>>)
+    : [];
+  if (!generic) {
+    const lower = line.toLowerCase();
+    const tempMatch = lower.match(/(\d{2,3})\s*(?:°|deg)?\s*c\b/);
+    if (tempMatch) {
+      const temp = Number(tempMatch[1]);
+      const byTemp = modes.find((m) => Number(m?.temperatureC) === temp && m?.sopRef);
+      if (byTemp) return String(byTemp.sopRef);
+    }
+    const surface = /blister/.test(lower) ? 'blister' : /tyvek/.test(lower) ? 'tyvek' : /paper/.test(lower) ? 'paper' : '';
+    if (surface) {
+      const byMode = modes.find((m) => sopModeSurface(String(m?.mode ?? '')) === surface && m?.sopRef);
+      if (byMode) return String(byMode.sopRef);
+    }
+  }
+  return pickFirst(
+    process.sealingParams?.sopRef,
+    modes.find((m) => m?.sopRef)?.sopRef,
+    stages.sealing?.sopRef,
+  );
+}
+
+function classifySopHint(text: string): 'bet' | 'sterility' | 'eto' | 'sealing' | '' {
+  const lower = sopPlain(text).toLowerCase();
+  if (!lower) return '';
+  if (/\bbet\b|bacterial\s*endotoxin|endotoxin/.test(lower)) return 'bet';
+  if (/sterility\s*(?:test|record)?|sterile\s*test/.test(lower)) return 'sterility';
+  if (/steriliz|sterilisation|\beto\b|ethylene\s*oxide/.test(lower)) return 'eto';
+  if (/\bseal(?:ing|ed)?\b|pouch|tyvek|blister/.test(lower)) return 'sealing';
+  return '';
+}
+
+function resolveSopFromContext(ctx: Record<string, any>, line: string, sectionHint?: string): string {
+  const process = (ctx.process ?? {}) as Record<string, any>;
+  const stages = (ctx.stages ?? {}) as Record<string, any>;
+  const text = sopPlain(line);
+  const lower = text.toLowerCase();
+  let kind: 'bet' | 'sterility' | 'eto' | 'sealing' | '' = '';
+  if (/\bbet\b|bacterial\s*endotoxin|endotoxin/.test(lower)) kind = 'bet';
+  else if (/sterility\s*(?:test|record)?|sterile\s*test/.test(lower)) kind = 'sterility';
+  else if (/\beto\b|ethylene\s*oxide|steriliz|sterilis/.test(lower)) kind = 'eto';
+  else if (/\bseal(?:ing|ed)?\b|pouch|tyvek|blister/.test(lower)) kind = 'sealing';
+  if (!kind) kind = classifySopHint(sectionHint ?? '');
+
+  switch (kind) {
+    case 'bet':
+      return pickFirst(process.betSop, stages.betTest?.sopRef);
+    case 'sterility':
+      return pickFirst(process.sterilitySop, stages.sterilityTest?.sopRef);
+    case 'eto':
+      return pickFirst(process.sterilizationParams?.sopRef, stages.sterilization?.sopRef);
+    case 'sealing':
+      return sealingSopFor(ctx, text, false);
+    default:
+      // Last-resort inference from the line itself (temperature/surface).
+      return sealingSopFor(ctx, text, false);
+  }
+}
+
+/**
+ * Resolve `{data_sop}` placeholders in BMR template text using batch process
+ * context. Each line/paragraph is matched by its surrounding keywords (e.g.
+ * "At 200°C For Paper Pouch" picks the paper sealing-mode SOP; sterility and
+ * BET lines pick their respective SOPs). `sectionHint` disambiguates generic
+ * lines such as "AS PER SOP NO. {data_sop}" using the section title/key.
+ */
+export function resolveBmrText(
+  text: unknown,
+  ctx: Record<string, any> | null | undefined,
+  sectionHint?: string,
+): string {
+  const raw = String(text ?? '');
+  if (!raw || !/\{\s*data_sop\s*\}/i.test(raw)) return raw;
+  const context = (ctx ?? {}) as Record<string, any>;
+  // Split on line breaks and block-level tags so each logical line is matched
+  // independently, while preserving the original markup (including rich text).
+  const parts = raw.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+  return parts
+    .map((part) => {
+      if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
+      if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
+      const resolved = resolveSopFromContext(context, part, sectionHint);
+      if (!resolved) return part;
+      return part.replace(SOP_PLACEHOLDER_RE, resolved);
+    })
+    .join('');
 }
 
 export interface FieldDisplay {

@@ -29,6 +29,7 @@ import {
   buildTimeline,
 } from '../workflow/batchStateMachine.js';
 import { templateWorkflow } from '../workflow/templateStages.js';
+import { effectiveStock } from './etoStockService.js';
 
 function serializeBatch(batch: IBatch) {
   const obj = batch.toObject();
@@ -787,8 +788,28 @@ export async function submitStage(params: {
     if (cartridge.quantityRemainingGrams < grams) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Insufficient ETO cartridge quantity remaining');
     }
+    const stockBefore = effectiveStock(cartridge);
+    if (stockBefore <= 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge has no stock remaining');
+    }
+    const ledgerEntrySection = 'sterilization';
+    const alreadyConsumed = (Array.isArray(cartridge.usedByBatches) ? cartridge.usedByBatches : []).some(
+      (entry) =>
+        String(entry.batchId ?? '') === String(batch._id) && String(entry.sectionId ?? '') === ledgerEntrySection,
+    );
+    if (!alreadyConsumed) {
+      cartridge.stockQuantity = stockBefore - 1;
+      if (!Array.isArray(cartridge.usedByBatches)) cartridge.usedByBatches = [];
+      cartridge.usedByBatches.push({
+        batchId: batch._id,
+        batchNo: batch.batchNo,
+        sectionId: ledgerEntrySection,
+        usedAt: new Date(),
+      });
+    }
     cartridge.quantityRemainingGrams -= grams;
-    cartridge.status = cartridge.quantityRemainingGrams <= 0 ? 'USED' : 'AVAILABLE';
+    cartridge.status =
+      cartridge.quantityRemainingGrams <= 0 || effectiveStock(cartridge) <= 0 ? 'USED' : 'AVAILABLE';
     cartridge.usedForBatchId = batch._id as typeof cartridge.usedForBatchId;
     cartridge.usedDate = new Date();
     await cartridge.save();

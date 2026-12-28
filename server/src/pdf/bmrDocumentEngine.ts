@@ -28,6 +28,7 @@ import {
   normalizeTableProps,
   parseRichText,
   resolveAttachments,
+  resolveBmrText,
   resolveFieldDisplay,
   resolveSignature,
   resolveTable,
@@ -356,9 +357,16 @@ function wrapRich(
   return lines;
 }
 
-function layoutTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): TextLayout {
+function layoutTextElement(
+  doc: PDFKit.PDFDocument,
+  el: AnyEl,
+  width: number,
+  ctx?: Record<string, any>,
+  sectionHint?: string,
+): TextLayout {
   const type = String(el.type);
   const props = el.props ?? {};
+  const parseSop = (value: unknown) => resolveBmrText(value, ctx ?? {}, sectionHint);
   const def = textDefaults(type);
   const size = num(props.fontSize, def.size);
   const family = props.fontFamily;
@@ -394,7 +402,7 @@ function layoutTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): T
   };
 
   if (type === 'richText') {
-    const blocks = parseRichText(String(props.text ?? ''));
+    const blocks = parseRichText(String(parseSop(props.text ?? '')));
     const runsFor = (runs: Array<{ text: string; bold?: boolean; italic?: boolean; underline?: boolean }>) =>
       runs.map((r) => ({
         text: r.text,
@@ -430,8 +438,8 @@ function layoutTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): T
     }
   } else if (type === 'bulletList' || type === 'numberedList') {
     const rawItems: string[] = Array.isArray(props.items) && props.items.length > 0
-      ? props.items.map((v: unknown) => String(v ?? ''))
-      : String(props.text ?? '')
+      ? props.items.map((v: unknown) => parseSop(String(v ?? '')))
+      : String(parseSop(props.text ?? ''))
           .split('\n')
           .map((s) => s.replace(/^\s*([-*\u0095]|\d+[.)])\s*/, '').trim())
           .filter(Boolean);
@@ -454,7 +462,7 @@ function layoutTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): T
       );
     });
   } else {
-    const text = safeText(props.text ?? '');
+    const text = safeText(parseSop(props.text ?? ''));
     const wrapped = wrapPlain(doc, text, { font, size }, innerWidth);
     for (const line of wrapped) {
       lines.push(makeLine(line, font));
@@ -476,8 +484,15 @@ function layoutTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): T
   };
 }
 
-function measureTextElement(doc: PDFKit.PDFDocument, el: AnyEl, width: number): number {
-  return layoutTextElement(doc, el, width).boxHeight + layoutTextElement(doc, el, width).marginBottom;
+function measureTextElement(
+  doc: PDFKit.PDFDocument,
+  el: AnyEl,
+  width: number,
+  ctx?: Record<string, any>,
+  sectionHint?: string,
+): number {
+  const layout = layoutTextElement(doc, el, width, ctx, sectionHint);
+  return layout.boxHeight + layout.marginBottom;
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +604,8 @@ export class BmrDocumentRenderer {
   contentBottom = (297 - 22) * MM;
   y = 0;
   totalPages = 0;
+  /** Section title/key/instructions used to disambiguate generic SOP placeholders. */
+  currentSectionHint = '';
 
   private imageCache = new Map<string, Buffer | null>();
 
@@ -784,7 +801,7 @@ export class BmrDocumentRenderer {
    * new y cursor (after bottom margin) and the page number it ended on.
    */
   drawTextFlow(el: AnyEl, x: number, width: number, allowBreak: boolean): { y: number; broke: boolean } {
-    const layout = layoutTextElement(this.doc, el, width);
+    const layout = layoutTextElement(this.doc, el, width, this.ctx, this.currentSectionHint);
     const props = el.props ?? {};
     const def = textDefaults(String(el.type));
     const size = num(props.fontSize, def.size);
@@ -1798,7 +1815,7 @@ export class BmrDocumentRenderer {
   measureNonTable(el: AnyEl, width: number): number {
     const type = String(el.type);
     const props = el.props ?? {};
-    if (TEXT_TYPES.has(type)) return measureTextElement(this.doc, el, width);
+    if (TEXT_TYPES.has(type)) return measureTextElement(this.doc, el, width, this.ctx, this.currentSectionHint);
     if (type === 'divider') return 6 + num(props.margin, 6);
     if (type === 'spacer') return Math.max(0, num(props.height, 16)) + num(props.margin, 0);
     if (type === 'qrCode' || type === 'barcode') return this.drawCodeElement(el, 0, width, false);
@@ -2070,10 +2087,11 @@ export class BmrDocumentRenderer {
     const header = (this.document.header ?? {}) as Record<string, any>;
     const accent = color(header.accentColor, '#0b4f6c');
     const title = safeText(section.title ?? '');
+    const sectionHint = [title, section.key, section.instructions].filter(Boolean).join(' ');
     const pad = 4.5;
     const titleLines = title ? wrapPlain(doc, title, { font: resolveFont(undefined, true, false), size: 10.5 }, this.contentWidth - 14) : [];
     const titleH = Math.max(18, titleLines.length * 14 + pad * 2);
-    const instructions = safeText(section.instructions ?? '').trim();
+    const instructions = safeText(resolveBmrText(section.instructions ?? '', this.ctx, sectionHint)).trim();
     const instrLines = instructions
       ? wrapPlain(doc, instructions, { font: resolveFont(undefined, false, true), size: 8 }, this.contentWidth - 10)
       : [];
@@ -2114,7 +2132,9 @@ export class BmrDocumentRenderer {
       this.newPage();
     }
     drawHeaderBlock();
+    this.currentSectionHint = sectionHint;
     this.renderElements(elements, this.contentLeft, this.contentWidth);
+    this.currentSectionHint = '';
     this.y += 6;
   }
 

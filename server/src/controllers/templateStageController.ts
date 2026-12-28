@@ -18,6 +18,12 @@ import {
   resolveRoleSignature,
 } from '../workflow/templateStages.js';
 import { isBlank, resolveTable } from '../services/bmrDocument.js';
+import {
+  isEtoRelevantSection,
+  isEtoStockEnabled,
+  reconcileEtoSelection,
+  type ReconcileEtoResult,
+} from '../services/etoStockService.js';
 import { defaultSignRoleLabel, type SignRoleDef } from '../services/bmrSignRoles.js';
 import { hasPermission } from '../workflow/permissions.js';
 import { verifyPassword } from '../utils/authTokens.js';
@@ -340,6 +346,9 @@ function sanitizeSectionData(
 ): Record<string, any> {
   const existing = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   const next = { ...existing };
+  // Reserved server-managed key `__etoBatch`: never trust client-supplied ETO
+  // details. Only template element ids are copied below; the canonical
+  // selection is reconciled separately against EtoCartridge stock.
   const roles = section.signRoles ?? [];
   for (const el of sectionElements(batch, section.sectionId)) {
     const props = el.props ?? {};
@@ -1147,6 +1156,23 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
 
     const oldData = batch.bmrData ?? {};
     const oldStatus = current.lockState;
+    const incomingData = body.data === undefined ? undefined : (body.data as Record<string, any>);
+    const rawTemplateDocument = (batch.bmrTemplateSnapshot as { document?: Record<string, any> } | undefined)?.document;
+    const rawSections = Array.isArray(rawTemplateDocument?.sections)
+      ? (rawTemplateDocument!.sections as Array<Record<string, any>>)
+      : [];
+    const rawSection = rawSections.find(
+      (s) => String(s?.id ?? '') === section.sectionId || String(s?.key ?? '') === section.sectionId,
+    );
+    const etoApplicable =
+      Boolean(incomingData) &&
+      isEtoStockEnabled(rawTemplateDocument) &&
+      isEtoRelevantSection({
+        sectionId: section.sectionId,
+        key: section.key,
+        title: section.title,
+        instructions: rawSection?.instructions,
+      });
 
     if (body.data !== undefined) {
       batch.bmrData = sanitizeSectionData(batch, section, body.data as Record<string, any>);
@@ -1222,7 +1248,35 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
     stages.templateStages = templateStages;
     batch.stages = stages;
     batch.markModified('stages');
-    await batch.save();
+
+    // Reconcile ETO cartridge stock as late as possible, after all section
+    // validation/signature checks have passed, so failed requests never move stock.
+    let etoReconcile: ReconcileEtoResult | null = null;
+    if (etoApplicable && incomingData) {
+      const requestedSelection = Object.prototype.hasOwnProperty.call(incomingData, '__etoBatch')
+        ? incomingData.__etoBatch
+        : null;
+      etoReconcile = await reconcileEtoSelection({
+        batchId: batch._id as Types.ObjectId,
+        batchNo: batch.batchNo,
+        sectionId: section.sectionId,
+        oldSelection: oldData.__etoBatch,
+        requestedSelection,
+      });
+      const nextBmrData = { ...((batch.bmrData ?? {}) as Record<string, any>) };
+      if (etoReconcile.selection) nextBmrData.__etoBatch = etoReconcile.selection;
+      else delete nextBmrData.__etoBatch;
+      batch.bmrData = nextBmrData;
+      batch.markModified('bmrData');
+    }
+
+    try {
+      await batch.save();
+    } catch (err) {
+      if (etoReconcile) await etoReconcile.revert();
+      throw err;
+    }
+    etoReconcile?.commit();
 
     await writeAudit({
       actor: req.user,
@@ -1242,10 +1296,30 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
         lockState: current.lockState,
         ...(body.completed === true ? { completedAt: current.completedAt } : {}),
         ...(body.data !== undefined ? { bmrData: batch.bmrData } : {}),
+        ...(etoReconcile?.changed ? { etoStockChanges: etoReconcile.changes } : {}),
       },
       reason: body.reason?.trim() || undefined,
       req,
     });
+
+    if (etoReconcile?.changed) {
+      for (const change of etoReconcile.changes) {
+        try {
+          await writeAudit({
+            actor: req.user,
+            action: String(change.action ?? 'ETO_STOCK_ADJUSTED'),
+            entityType: 'EtoCartridge',
+            entityId: String(change.cartridgeId ?? ''),
+            batchId: batch.id,
+            newValue: change,
+            reason: `ETO batch selection updated in section "${section.title}" for batch ${batch.batchNo}`,
+            req,
+          });
+        } catch {
+          /* audit failure must not fail an already-committed section save */
+        }
+      }
+    }
 
     res.json(ok(serializeBatch(batch)));
   } catch (err) {

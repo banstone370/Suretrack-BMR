@@ -13,6 +13,7 @@ import {
   formatValue,
   getPath,
   isBlank,
+  resolveBmrText,
   resolveField,
   resolveSignature,
   resolveTable,
@@ -175,6 +176,7 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
       >
         {doc.sections.map((section, si) => {
           const sectionSelected = selectedSectionId === section.id && !selectedId;
+          const sectionHint = [section.title, section.key, section.instructions].filter(Boolean).join(' ');
           return (
             <div key={section.id} className={section.hidden ? 'opacity-40' : ''}>
               {section.pageBreakBefore && (
@@ -207,13 +209,14 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
                 </div>
                 {section.instructions && (
                   <div className="mb-2 whitespace-pre-wrap px-1 text-[10.5px] italic text-slate-500">
-                    {section.instructions}
+                    {resolveBmrText(section.instructions, ctx, sectionHint)}
                   </div>
                 )}
                 <ElementList
                   elements={section.elements}
                   parentSectionId={section.id}
                   ctx={ctx}
+                  sectionHint={sectionHint}
                   selectedId={selectedId}
                   readOnly={readOnly}
                   actions={actions}
@@ -281,12 +284,13 @@ interface ElementListProps {
   parentSectionId: string;
   containerId?: string;
   ctx: Record<string, any>;
+  sectionHint?: string;
   selectedId: string | null;
   readOnly?: boolean;
   actions: CanvasActions;
 }
 
-function ElementList({ elements, parentSectionId, containerId, ctx, selectedId, readOnly, actions }: ElementListProps) {
+function ElementList({ elements, parentSectionId, containerId, ctx, sectionHint, selectedId, readOnly, actions }: ElementListProps) {
   return (
     <div
       className="space-y-1.5"
@@ -311,6 +315,7 @@ function ElementList({ elements, parentSectionId, containerId, ctx, selectedId, 
           sectionId={parentSectionId}
           containerId={containerId}
           ctx={ctx}
+          sectionHint={sectionHint}
           selectedId={selectedId}
           readOnly={readOnly}
           actions={actions}
@@ -342,12 +347,13 @@ interface CanvasElementProps {
   sectionId: string;
   containerId?: string;
   ctx: Record<string, any>;
+  sectionHint?: string;
   selectedId: string | null;
   readOnly?: boolean;
   actions: CanvasActions;
 }
 
-function CanvasElement({ el, sectionId, containerId, ctx, selectedId, readOnly, actions }: CanvasElementProps) {
+function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, selectedId, readOnly, actions }: CanvasElementProps) {
   const props = el.props ?? {};
   if (props.visibleWhen?.field) {
     const visible = conditionVisible(props.visibleWhen, ctx);
@@ -393,7 +399,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, selectedId, readOnly, 
         actions.onDropPayload(payload, { sectionId, containerId, anchorId: el.id, position });
       }}
     >
-      {el.type !== 'columns' && el.type !== 'container' && <ElementBody el={el} ctx={ctx} />}
+      {el.type !== 'columns' && el.type !== 'container' && <ElementBody el={el} ctx={ctx} sectionHint={sectionHint} />}
       {el.type === 'columns' && (
         <div className="flex" style={{ gap: props.gap ?? 8 }}>
           {(el.columns ?? []).map((col, ci) => (
@@ -419,6 +425,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, selectedId, readOnly, 
                 parentSectionId={sectionId}
                 containerId={col.id}
                 ctx={ctx}
+                sectionHint={sectionHint}
                 selectedId={selectedId}
                 readOnly={readOnly}
                 actions={actions}
@@ -456,6 +463,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, selectedId, readOnly, 
             parentSectionId={sectionId}
             containerId={el.id}
             ctx={ctx}
+            sectionHint={sectionHint}
             selectedId={selectedId}
             readOnly={readOnly}
             actions={actions}
@@ -540,9 +548,10 @@ function conditionVisible(rule: Record<string, any>, ctx: Record<string, any>): 
   }
 }
 
-function ElementBody({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) {
+function ElementBody({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<string, any>; sectionHint?: string }) {
   const p = el.props ?? {};
   const type = el.type;
+  const sop = (value: unknown) => resolveBmrText(value, ctx, sectionHint);
   const style: React.CSSProperties = {
     fontFamily: p.fontFamily || undefined,
     fontSize: p.fontSize ? `${p.fontSize * 1.333}px` : undefined,
@@ -562,28 +571,28 @@ function ElementBody({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) 
     case 'heading':
       return (
         <div style={{ ...style, color: p.color || '#0b4f6c', fontSize: `${(p.fontSize ?? 13.5) * 1.333}px` }} className="font-bold">
-          {p.text || 'Heading'}
+          {p.text ? sop(p.text) : 'Heading'}
         </div>
       );
     case 'subheading':
       return (
         <div style={{ ...style, fontSize: `${(p.fontSize ?? 11) * 1.333}px` }} className="font-semibold">
-          {p.text || 'Subheading'}
+          {p.text ? sop(p.text) : 'Subheading'}
         </div>
       );
     case 'paragraph':
-      return <div style={{ ...style, ...box }} className="whitespace-pre-wrap">{p.text}</div>;
+      return <div style={{ ...style, ...box }} className="whitespace-pre-wrap">{sop(p.text ?? '')}</div>;
     case 'richText':
       return (
         <div
           style={{ ...style, ...box }}
           className="bmr-richtext [&_p]:my-0.5"
-          dangerouslySetInnerHTML={{ __html: p.text || '' }}
+          dangerouslySetInnerHTML={{ __html: sop(p.text || '') }}
         />
       );
     case 'bulletList':
     case 'numberedList': {
-      const items: string[] = Array.isArray(p.items) ? p.items : [];
+      const items: string[] = Array.isArray(p.items) ? p.items.map((it: unknown) => sop(String(it ?? ''))) : [];
       return (
         <ul style={{ ...style, ...box }} className={`${type === 'bulletList' ? 'list-disc' : 'list-decimal'} pl-5`}>
           {items.map((it, i) => (
@@ -598,7 +607,7 @@ function ElementBody({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) 
           className="whitespace-pre-wrap text-[11px] italic"
           style={{ background: p.bg || '#f3f7fa', border: `1px solid ${p.borderColor || '#d9e2ea'}`, color: p.color || '#3f4c57', padding: p.padding ?? 6, ...style }}
         >
-          {p.text || 'Instructions'}
+          {p.text ? sop(p.text) : 'Instructions'}
         </div>
       );
     case 'notes':
@@ -607,7 +616,7 @@ function ElementBody({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) 
           className="whitespace-pre-wrap text-[11px] italic"
           style={{ background: p.bg || '#fff8e6', border: `1px solid ${p.borderColor || '#e8cf94'}`, color: p.color || '#6b4e16', padding: p.padding ?? 6, ...style }}
         >
-          {p.text || 'Note'}
+          {p.text ? sop(p.text) : 'Note'}
         </div>
       );
     case 'divider':
@@ -615,7 +624,7 @@ function ElementBody({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) 
     case 'spacer':
       return <div style={{ height: p.height ?? 14 }} />;
     case 'table':
-      return <TablePreview el={el} ctx={ctx} />;
+      return <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} />;
     case 'image':
     case 'imageCaption':
     case 'productLabel':
@@ -776,7 +785,7 @@ function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
   );
 }
 
-function TablePreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) {
+function TablePreview({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<string, any>; sectionHint?: string }) {
   const p = el.props ?? {};
   const resolved = resolveTable(el, ctx);
   if (resolved.columns.length === 0) {
@@ -793,7 +802,7 @@ function TablePreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
 
   return (
     <div style={widthStyle}>
-      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{p.title}</div>}
+      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{resolveBmrText(p.title, ctx, sectionHint)}</div>}
       <table
         className="w-full table-fixed border-collapse"
         style={{ fontSize: `${fontSize * 1.333}px`, color: p.color || '#14212b' }}

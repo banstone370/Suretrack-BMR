@@ -1157,7 +1157,7 @@ function sealInstructionLines(modes: SealMode[]): string[] {
   const lines = modes.map((m) => {
     const surface =
       m.mode === 'paper' ? 'Paper Pouch' : m.mode === 'tyvek' ? 'Tyvek Pouch' : 'Blister Tray';
-    return `At ${m.temperatureC}°C For ${surface}, Operation done As Per ${m.sopRef}`;
+    return `At ${m.temperatureC}°C For ${surface}, Operation done As Per {data_sop}`;
   });
   lines.push('Ensure removal of previous lot material before start of sealing process for the next lot');
   return lines;
@@ -1477,7 +1477,7 @@ function buildProductBmrDocument(spec: ProductBmrSpec, users: Record<string, str
       paragraph('ster_params_note', 'ETO sterilization process parameters'),
       headingLine('ster_eto_heading', 'ETO STERILIZATION AT 55°C, for 4hrs', { underline: false }),
       paragraph('ster_eto_cartridge', `${spec.etoGrams}gm ETO gas cartridge used per lot`),
-      paragraph('ster_eto_operation', `OPERATION OF ETO MACHINE AS PER ${spec.etoSop}`),
+      paragraph('ster_eto_operation', 'OPERATION OF ETO MACHINE AS PER {data_sop}'),
       tableEl(
         'ster_eto_table',
         [
@@ -1538,7 +1538,7 @@ function buildProductBmrDocument(spec: ProductBmrSpec, users: Record<string, str
     'sec_sterility_test_record',
     'STERILITY TEST RECORD',
     [
-      paragraph('st_sop', `AS PER SOP NO. ${spec.sterilitySop ?? 'SOP/QC/018'}`),
+      paragraph('st_sop', 'AS PER SOP NO. {data_sop}'),
       fieldEl('st_done_on', 'date', 'DONE ON'),
       fieldEl('st_result', 'text', 'RESULT'),
       fieldEl('st_sample_quantity', 'text', 'SAMPLE QUANTITY'),
@@ -1556,7 +1556,7 @@ function buildProductBmrDocument(spec: ProductBmrSpec, users: Record<string, str
     'sec_bet_test_record',
     'BET TEST RECORD',
     [
-      paragraph('bet_sop', `AS PER SOP NO.- ${spec.betSop ?? 'SOP/QC/026'}`),
+      paragraph('bet_sop', 'AS PER SOP NO.- {data_sop}'),
       fieldEl('bet_done_on', 'date', 'DONE ON'),
       fieldEl('bet_result', 'text', 'RESULT'),
       fieldEl('bet_sample_quantity', 'text', 'SAMPLE QUANTITY'),
@@ -1685,6 +1685,9 @@ function buildProductBmrDocument(spec: ProductBmrSpec, users: Record<string, str
       signoffEnabled: true,
       signoffLabels: ['PRODUCTION ENGG', 'QUALITY ANALYSIS'],
       signoffHeight: 20,
+    },
+    settings: {
+      etoStockEnabled: true,
     },
     sections: [
       batchDetails,

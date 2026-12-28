@@ -37,7 +37,25 @@ import {
   type SignRole,
   type SnapEl,
 } from './bmrSectionUtils';
-import { stripHtmlToText } from '../bmr-templates/resolve';
+import { buildBatchDataContext, resolveBmrText, stripHtmlToText } from '../bmr-templates/resolve';
+
+interface EtoCartridge {
+  _id: string;
+  cartridgeBatchNo: string;
+  manufacturer: string;
+  expiryDate: string;
+  stockQuantity?: number;
+  status: string;
+}
+
+function etoStockOf(c: Pick<EtoCartridge, 'stockQuantity' | 'status'>): number {
+  if (typeof c.stockQuantity === 'number' && Number.isFinite(c.stockQuantity)) return Math.max(0, c.stockQuantity);
+  return c.status === 'USED' ? 0 : 1;
+}
+
+const ETO_SECTION_RE = /steriliz|sterilisation|\beto\b|ethylene\s*oxide/i;
+const NON_ETO_SECTION_RE =
+  /sterility\s*(?:test|record)|sterile\s*test|bacterial\s*endotoxin|(?:\bbet\b)\s*(?:test|record)|endotoxin\s*test/i;
 
 interface Props {
   batch: BatchDetail;
@@ -146,8 +164,10 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
 
   const doc = batch.bmrTemplateSnapshot?.document as
     | {
+        settings?: { etoStockEnabled?: boolean };
         sections?: Array<{
           id: string;
+          key?: string;
           title?: string;
           instructions?: string;
           elements?: SnapEl[];
@@ -159,7 +179,20 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     () => (doc?.sections ?? []).find((s) => String(s.id) === String(sectionId)),
     [doc, sectionId],
   );
-  const sectionInstructions = String(sectionDef?.instructions ?? '').trim();
+  const sectionHint = useMemo(
+    () => [sectionDef?.title, sectionDef?.key, sectionDef?.instructions].filter(Boolean).join(' '),
+    [sectionDef],
+  );
+  const batchCtx = useMemo(() => buildBatchDataContext(batch as unknown as Record<string, any>), [batch]);
+  const etoStockEnabled = doc?.settings?.etoStockEnabled === true;
+  const etoApplicable = useMemo(() => {
+    if (!etoStockEnabled) return false;
+    const hint = [sectionId, sectionDef?.key, sectionDef?.title, sectionDef?.instructions].filter(Boolean).join(' ');
+    if (NON_ETO_SECTION_RE.test(hint)) return false;
+    return ETO_SECTION_RE.test(hint);
+  }, [etoStockEnabled, sectionId, sectionDef]);
+
+  const sectionInstructions = resolveBmrText(String(sectionDef?.instructions ?? '').trim(), batchCtx, sectionHint);
   const instructionElements = useMemo(
     () => elements.filter((el) => isSectionInstructionElement(el)),
     [elements],
@@ -179,10 +212,21 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   const userOptions = usersQuery.data ?? [];
   const userMap = useMemo(() => new Map(userOptions.map((u) => [u.id, u])), [userOptions]);
 
+  const cartridgesQuery = useQuery({
+    queryKey: ['eto-cartridges'],
+    enabled: etoApplicable,
+    queryFn: async () => {
+      const { data: res } = await api.get<ApiResponse<EtoCartridge[]>>('/eto-cartridges');
+      return res.data;
+    },
+  });
+  const cartridges = cartridgesQuery.data ?? [];
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['batch', batch.id] });
     void queryClient.invalidateQueries({ queryKey: ['batches'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['eto-cartridges'] });
   };
 
   const save = useMutation({
@@ -316,6 +360,41 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     if (!earlierSigned) return false;
     if (roles.slice(idx + 1).some((r) => Boolean(roleSig(r.id)?.name))) return false;
     return isAdmin || roleAssignedId(roleId) === user?.id;
+  };
+
+  const etoSelection =
+    data.__etoBatch && typeof data.__etoBatch === 'object'
+      ? (data.__etoBatch as Record<string, any>)
+      : null;
+  const selectedEtoId = String(etoSelection?.cartridgeId ?? '').trim();
+  const etoUsable = (c: EtoCartridge): boolean => {
+    if (c.status !== 'AVAILABLE' && c.status !== 'RESERVED') return false;
+    if (etoStockOf(c) <= 0) return false;
+    const expiry = new Date(c.expiryDate).getTime();
+    return !Number.isFinite(expiry) || expiry >= Date.now();
+  };
+  const etoOptions = cartridges.filter((c) => etoUsable(c) || c._id === selectedEtoId);
+  const selectedEtoInList = etoOptions.some((c) => c._id === selectedEtoId);
+  const setEtoSelection = (id: string) => {
+    if (!id) {
+      setData((prev) => {
+        const next = { ...prev };
+        delete next.__etoBatch;
+        return next;
+      });
+      return;
+    }
+    const cartridge = cartridges.find((c) => c._id === id);
+    if (!cartridge) return;
+    setData((prev) => ({
+      ...prev,
+      __etoBatch: {
+        cartridgeId: cartridge._id,
+        cartridgeBatchNo: cartridge.cartridgeBatchNo,
+        manufacturer: cartridge.manufacturer,
+        expiryDate: cartridge.expiryDate,
+      },
+    }));
   };
 
   return (
@@ -533,7 +612,9 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 p.align === 'center' ? 'text-center' : p.align === 'right' ? 'text-right' : '';
               if (el.type === 'bulletList' || el.type === 'numberedList') {
                 const items = Array.isArray(p.items)
-                  ? p.items.map((item: unknown) => String(item ?? '')).filter(Boolean)
+                  ? p.items
+                      .map((item: unknown) => resolveBmrText(String(item ?? ''), batchCtx, sectionHint))
+                      .filter(Boolean)
                   : [];
                 if (items.length === 0) return null;
                 const listClass = `space-y-0.5 pl-5 text-[11px] leading-5 text-slate-700 ${alignClass}`;
@@ -551,7 +632,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   </ul>
                 );
               }
-              const raw = String(p.text ?? p.html ?? '');
+              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), batchCtx, sectionHint);
               const text = raw.includes('<') ? stripHtmlToText(raw) : raw;
               if (!text.trim()) return null;
               const heading =
@@ -567,6 +648,65 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 </p>
               );
             })}
+          </div>
+        )}
+
+        {etoApplicable && (
+          <div className="mt-3 space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
+                ETO cartridge batch
+              </p>
+              {selectedEtoId && (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  Reserved for this section
+                </span>
+              )}
+            </div>
+            <label className="block space-y-1">
+              <span className="block text-[10.5px] font-medium text-slate-600">Select ETO batch</span>
+              <select
+                className={inputCls}
+                disabled={!editable || cartridgesQuery.isLoading}
+                value={selectedEtoId}
+                onChange={(e) => setEtoSelection(e.target.value)}
+              >
+                <option value="">-- No ETO batch selected --</option>
+                {etoOptions.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.cartridgeBatchNo} — {c.manufacturer} — stock {etoStockOf(c)} — exp {formatDate(c.expiryDate)}
+                    {c._id === selectedEtoId ? ' (selected)' : ''}
+                  </option>
+                ))}
+                {selectedEtoId && !selectedEtoInList && (
+                  <option value={selectedEtoId}>
+                    {String(etoSelection?.cartridgeBatchNo || selectedEtoId)} — selected
+                  </option>
+                )}
+              </select>
+            </label>
+            {selectedEtoId ? (
+              <p className="text-[10.5px] leading-5 text-slate-700">
+                <span className="font-semibold">{String(etoSelection?.cartridgeBatchNo || selectedEtoId)}</span>
+                {etoSelection?.manufacturer ? ` · ${String(etoSelection.manufacturer)}` : ''}
+                {etoSelection?.expiryDate ? ` · Exp ${formatDate(String(etoSelection.expiryDate))}` : ''}
+                {etoSelection?.usedAt ? ` · Selected ${formatDate(String(etoSelection.usedAt))}` : ''}
+              </p>
+            ) : (
+              <p className="text-[10.5px] text-slate-600">
+                {cartridgesQuery.isLoading
+                  ? 'Loading ETO cartridge batches…'
+                  : cartridgesQuery.isError
+                    ? 'Could not load ETO cartridge batches.'
+                    : etoOptions.length === 0
+                      ? 'No ETO cartridge batches with available stock.'
+                      : 'No ETO batch selected for this section.'}
+              </p>
+            )}
+            <p className="text-[10px] text-muted">
+              Selecting a batch reserves 1 stock unit from that ETO batch. Changing or clearing the selection restores
+              the previous batch&apos;s stock. Stock movements are applied when this section is saved.
+            </p>
           </div>
         )}
 

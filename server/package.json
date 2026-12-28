@@ -9,7 +9,8 @@
     "start": "node dist/server.js",
     "seed": "tsx src/scripts/seed.ts",
     "seed:products": "tsx src/scripts/seedProducts.ts",
-    "seed:bmr-templates": "tsx src/scripts/seedProductBmrTemplates.ts"
+    "seed:bmr-templates": "tsx src/scripts/seedProductBmrTemplates.ts",
+    "migrate:bmr-eto-sop": "tsx src/scripts/migrateProductBmrEtoSop.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

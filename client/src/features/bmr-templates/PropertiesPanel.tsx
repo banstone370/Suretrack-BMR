@@ -167,6 +167,9 @@ function DocumentProperties({ doc, meta, readOnly, onChangeDocument, onChangeMet
     onChangeDocument({ ...doc, page: { ...page, margins: { ...page.margins, ...patch } } });
   const setHeader = (patch: Record<string, any>) => onChangeDocument({ ...doc, header: { ...header, ...patch } });
   const setFooter = (patch: Record<string, any>) => onChangeDocument({ ...doc, footer: { ...footer, ...patch } });
+  const settings = doc.settings ?? {};
+  const setSettings = (patch: Record<string, any>) =>
+    onChangeDocument({ ...doc, settings: { ...settings, ...patch } });
 
   return (
     <fieldset disabled={readOnly} className="min-w-0">
@@ -378,6 +381,24 @@ function DocumentProperties({ doc, meta, readOnly, onChangeDocument, onChangeMet
             </p>
           </div>
         )}
+      </Group>
+
+      <Group title="Batch filling options">
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={settings.etoStockEnabled === true}
+            onChange={(e) => setSettings({ etoStockEnabled: e.target.checked })}
+          />
+          <span>
+            Enable ETO cartridge batch selection and stock tracking
+            <span className="mt-1 block text-[10px] text-muted">
+              When enabled, ETO/sterilization sections in this template let batch entry select an ETO cartridge batch.
+              Selecting a batch reserves 1 stock unit and updates the ETO inventory ledger.
+            </span>
+          </span>
+        </label>
       </Group>
     </fieldset>
   );

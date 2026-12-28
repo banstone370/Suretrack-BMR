@@ -34,6 +34,10 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
     | undefined;
   const data = (batch.bmrData ?? {}) as Record<string, any>;
   const locked = ['RELEASED', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED'].includes(batch.status);
+  const etoBatch =
+    data.__etoBatch && typeof data.__etoBatch === 'object'
+      ? (data.__etoBatch as Record<string, any>)
+      : null;
 
   const sections = useMemo(() => {
     return (doc?.sections ?? [])
@@ -92,6 +96,16 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
           {locked && (
             <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
               <Lock size={13} /> Record data is locked because the batch is {batch.status.replace('_', ' ')}.
+            </div>
+          )}
+
+          {etoBatch && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-[11px] text-emerald-900">
+              <span className="font-semibold uppercase tracking-wide text-emerald-800">ETO cartridge batch:</span>{' '}
+              {String(etoBatch.cartridgeBatchNo || etoBatch.cartridgeId || '—')}
+              {etoBatch.manufacturer ? ` · ${String(etoBatch.manufacturer)}` : ''}
+              {etoBatch.expiryDate ? ` · Exp ${formatDate(String(etoBatch.expiryDate))}` : ''}
+              {etoBatch.usedAt ? ` · Selected ${formatDate(String(etoBatch.usedAt))}` : ''}
             </div>
           )}
 
