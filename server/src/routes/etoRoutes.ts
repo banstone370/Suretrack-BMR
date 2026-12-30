@@ -13,5 +13,10 @@ router.post(
   requirePermission('eto_cartridge:manage'),
   etoController.createCartridge,
 );
+router.put(
+  '/:id',
+  requirePermission('eto_cartridge:manage'),
+  etoController.updateCartridge,
+);
 
 export default router;
