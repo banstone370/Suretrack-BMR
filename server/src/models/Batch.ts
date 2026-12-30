@@ -85,7 +85,7 @@ export interface IBatch extends Document {
 
 const batchSchema = new Schema<IBatch>(
   {
-    batchNo: { type: String, required: true, unique: true, trim: true },
+    batchNo: { type: String, required: true, trim: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
     productName: { type: String, required: true },
     catalogueNo: { type: String, required: true },
@@ -147,6 +147,7 @@ const batchSchema = new Schema<IBatch>(
   { timestamps: true },
 );
 
+batchSchema.index({ productId: 1, batchNo: 1 }, { unique: true });
 batchSchema.index({ status: 1 });
 batchSchema.index({ productId: 1 });
 batchSchema.index({ manufacturingDate: 1 });

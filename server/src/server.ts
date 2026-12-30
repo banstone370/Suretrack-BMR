@@ -1,10 +1,18 @@
 import { createApp } from './app.js';
 import { connectDb } from './config/db.js';
 import { env } from './config/env.js';
+import { Batch } from './models/Batch.js';
 import { runSeed } from './scripts/seed.js';
 
 async function main() {
   await connectDb();
+  // Sync Batch indexes so the legacy global unique `batchNo_1` index is
+  // dropped and the per-product unique `{ productId, batchNo }` index exists.
+  try {
+    await Batch.syncIndexes();
+  } catch (err) {
+    console.error('Batch index sync failed (API still running):', err);
+  }
   const app = createApp();
   const host = process.env.HOST ?? '0.0.0.0';
   app.listen(env.port, host, () => {

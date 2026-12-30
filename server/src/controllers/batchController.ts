@@ -24,9 +24,16 @@ import { initialTemplateStages, templateWorkflow } from '../workflow/templateSta
 
 const DEFAULT_SECTION_KEYS = new Set(DEFAULT_SECTION_ORDER);
 
-async function nextBatchNo(catalogueNo: string, manufacturingDate: Date): Promise<string> {
+async function nextBatchNo(
+  productId: string,
+  catalogueNo: string,
+  manufacturingDate: Date,
+): Promise<string> {
   const prefix = buildBatchNoPrefix(catalogueNo, manufacturingDate);
-  const existing = await Batch.find({ batchNo: new RegExp(`^${prefix}`) })
+  const existing = await Batch.find({
+    productId,
+    batchNo: new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+  })
     .select('batchNo')
     .lean();
   const maxSeq = existing.reduce((max, b) => {
@@ -222,11 +229,17 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     }
 
     const resolvedBatchNo =
-      batchNo?.trim() || (await nextBatchNo(String(chosenCatalogue), mfgDate));
+      batchNo?.trim() || (await nextBatchNo(product.id, String(chosenCatalogue), mfgDate));
 
-    const exists = await Batch.findOne({ batchNo: resolvedBatchNo });
+    // Batch numbers only need to be unique within the same product. Different
+    // products may legitimately share the same batch number.
+    const exists = await Batch.findOne({ productId: product.id, batchNo: resolvedBatchNo });
     if (exists) {
-      throw new AppError(409, 'CONFLICT', 'Batch number already exists');
+      throw new AppError(
+        409,
+        'CONFLICT',
+        `Batch number ${resolvedBatchNo} already exists for ${product.name}`,
+      );
     }
 
     const isV2 = Boolean(template.docId);

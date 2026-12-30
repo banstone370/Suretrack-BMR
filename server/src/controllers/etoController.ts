@@ -195,60 +195,110 @@ export async function updateCartridge(req: Request, res: Response, next: NextFun
   }
 }
 
-/** Manually register an ongoing product batch to an ETO cartridge/batch. */
+/** Manually register one or more ongoing product batches to an ETO cartridge/batch. */
 export async function useCartridge(req: Request, res: Response, next: NextFunction) {
   try {
-    const body = (req.body ?? {}) as { batchId?: string };
-    const batchId = String(body.batchId ?? '').trim();
-    if (!batchId || !Types.ObjectId.isValid(batchId)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'A valid product batch is required');
+    const body = (req.body ?? {}) as { batchId?: string; batchIds?: unknown };
+    const requested = Array.isArray(body.batchIds)
+      ? body.batchIds
+      : body.batchId
+        ? [body.batchId]
+        : [];
+    const batchIds = Array.from(
+      new Set(requested.map((id) => String(id ?? '').trim()).filter(Boolean)),
+    );
+    if (batchIds.length === 0 || batchIds.some((id) => !Types.ObjectId.isValid(id))) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Select at least one valid product batch');
     }
-    const batch = await Batch.findById(batchId);
-    if (!batch) throw new AppError(404, 'NOT_FOUND', 'Product batch not found');
-    if (CLOSED_BATCH_STATUSES.has(String(batch.status))) {
-      throw new AppError(
-        400,
-        'INVALID_STATE',
-        `Batch ${batch.batchNo} is ${String(batch.status)} and cannot be registered to an ETO cartridge`,
-      );
+
+    const batches = await Batch.find({ _id: { $in: batchIds } });
+    if (batches.length !== batchIds.length) {
+      throw new AppError(404, 'NOT_FOUND', 'One or more product batches were not found');
+    }
+    const byId = new Map(batches.map((b) => [String(b._id), b]));
+    const ordered = batchIds.map((id) => byId.get(id)!);
+    for (const batch of ordered) {
+      if (CLOSED_BATCH_STATUSES.has(String(batch.status))) {
+        throw new AppError(
+          400,
+          'INVALID_STATE',
+          `Batch ${batch.batchNo} is ${String(batch.status)} and cannot be registered to an ETO cartridge`,
+        );
+      }
     }
 
     const oldCartridge = await EtoCartridge.findById(req.params.id).lean();
-    const { cartridge, snapshot } = await allocateCartridgeToBatch({
-      cartridgeId: req.params.id,
-      batchId: batch._id as Types.ObjectId,
-      batchNo: batch.batchNo,
-    });
+    let cartridge: Record<string, any> | null = null;
+    const allocated: Array<{
+      batch: (typeof ordered)[number];
+      previousData: Record<string, any>;
+      hadEto: boolean;
+    }> = [];
 
     try {
-      const nextData = {
-        ...((batch.bmrData ?? {}) as Record<string, any>),
-        __etoBatch: snapshot,
-      };
-      batch.bmrData = nextData;
-      batch.markModified('bmrData');
-      await batch.save();
-    } catch (err) {
-      // Compensate stock/ledger if persisting the batch snapshot fails.
-      try {
-        await releaseBatchFromCartridge({
-          cartridgeId: String(cartridge._id),
+      for (const batch of ordered) {
+        const previousData = { ...((batch.bmrData ?? {}) as Record<string, any>) };
+        const hadEto = Object.prototype.hasOwnProperty.call(previousData, '__etoBatch');
+        const result = await allocateCartridgeToBatch({
+          cartridgeId: req.params.id,
           batchId: batch._id as Types.ObjectId,
+          batchNo: batch.batchNo,
         });
-      } catch {
-        /* best-effort compensation */
+        cartridge = result.cartridge;
+        try {
+          batch.bmrData = { ...previousData, __etoBatch: result.snapshot };
+          batch.markModified('bmrData');
+          await batch.save();
+        } catch (err) {
+          try {
+            await releaseBatchFromCartridge({
+              cartridgeId: String(cartridge._id),
+              batchId: batch._id as Types.ObjectId,
+            });
+          } catch {
+            /* best-effort compensation */
+          }
+          throw err;
+        }
+        allocated.push({ batch, previousData, hadEto });
+      }
+    } catch (err) {
+      // Roll back every batch registered earlier in this request.
+      const cartridgeId = cartridge?._id ? String(cartridge._id) : req.params.id;
+      for (const item of [...allocated].reverse()) {
+        try {
+          await releaseBatchFromCartridge({
+            cartridgeId,
+            batchId: item.batch._id as Types.ObjectId,
+          });
+        } catch {
+          /* best-effort compensation */
+        }
+        try {
+          const restored = { ...item.previousData };
+          if (!item.hadEto) delete restored.__etoBatch;
+          item.batch.bmrData = restored;
+          item.batch.markModified('bmrData');
+          await item.batch.save();
+        } catch {
+          /* best-effort compensation */
+        }
       }
       throw err;
     }
 
-    const serialized = serializeCartridge(cartridge);
+    const serialized = serializeCartridge(cartridge!);
     await writeAudit({
       actor: req.user,
       action: 'USE_ETO_CARTRIDGE',
       entityType: 'EtoCartridge',
-      entityId: String(cartridge._id),
+      entityId: String(cartridge!._id),
       oldValue: oldCartridge ? serializeCartridge(oldCartridge as Record<string, any>) : undefined,
-      newValue: { ...serialized, batchId: batch.id, batchNo: batch.batchNo },
+      newValue: {
+        ...serialized,
+        batchIds: ordered.map((b) => b.id),
+        batchNos: ordered.map((b) => b.batchNo),
+      },
       req,
     });
     res.json(ok(serialized));

@@ -67,7 +67,7 @@ export function EtoCartridgesPage() {
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [usingCartridge, setUsingCartridge] = useState<Cartridge | null>(null);
-  const [useBatchId, setUseBatchId] = useState('');
+  const [useBatchIds, setUseBatchIds] = useState<string[]>([]);
   const [useError, setUseError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -133,16 +133,21 @@ export function EtoCartridgesPage() {
   });
 
   const useStock = useMutation({
-    mutationFn: async ({ cartridgeId, batchId }: { cartridgeId: string; batchId: string }) => {
-      const { data } = await api.post(`/eto-cartridges/${cartridgeId}/use`, { batchId });
+    mutationFn: async ({ cartridgeId, batchIds }: { cartridgeId: string; batchIds: string[] }) => {
+      const { data } = await api.post(`/eto-cartridges/${cartridgeId}/use`, { batchIds });
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       invalidateEto();
       setUsingCartridge(null);
-      setUseBatchId('');
+      setUseBatchIds([]);
       setUseError('');
-      setMessage('Product batch registered to the ETO cartridge. Its BMR template values are now available.');
+      const count = variables.batchIds.length;
+      setMessage(
+        count === 1
+          ? 'Product batch registered to the ETO cartridge. Its BMR template values are now available.'
+          : `${count} product batches registered to the ETO cartridge. Their BMR template values are now available.`,
+      );
     },
     onError: (err: unknown) => {
       setMessage('');
@@ -182,6 +187,14 @@ export function EtoCartridgesPage() {
   const useBatchChoices = ongoingBatches.filter(
     (b) => !existingUseBatchIds.has(String(b.id)),
   );
+  const stockLeft = usingCartridge ? cartridgeStock(usingCartridge) : 0;
+  const toggleUseBatch = (id: string) => {
+    setUseBatchIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= stockLeft) return prev;
+      return [...prev, id];
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -201,56 +214,101 @@ export function EtoCartridgesPage() {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-emerald-950">
-                Register product batch to ETO cartridge {usingCartridge.cartridgeBatchNo}
+                Register product batches to ETO cartridge {usingCartridge.cartridgeBatchNo}
               </h2>
               <p className="mt-0.5 text-[11px] text-emerald-900/80">
-                Select an ongoing product batch. One batch use is consumed from stock and the batch is linked to this
-                ETO cartridge so its BMR template placeholders fill automatically.
+                Tick one or more ongoing product batches. One stock unit is consumed per batch, and each linked
+                batch gets this ETO cartridge&apos;s values in its BMR template automatically.
               </p>
             </div>
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-              Stock: {cartridgeStock(usingCartridge)} batch use(s) left
+              Stock: {stockLeft} batch use(s) left
             </span>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <label className="block flex-1 text-sm font-medium">
-              Ongoing product batch
-              <select
-                value={useBatchId}
-                onChange={(e) => setUseBatchId(e.target.value)}
-                className="mt-1 w-full rounded-md border border-line bg-white px-3 py-2"
-              >
-                <option value="">-- Select ongoing batch --</option>
-                {useBatchChoices.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.batchNo} — {b.productName} — {b.status}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex items-center gap-2">
+          {!batchesQuery.isLoading && useBatchChoices.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
-                disabled={!useBatchId || useStock.isPending}
+                disabled={stockLeft <= 0 || useStock.isPending}
                 onClick={() =>
-                  useStock.mutate({ cartridgeId: usingCartridge._id, batchId: useBatchId })
+                  setUseBatchIds(
+                    useBatchChoices.slice(0, Math.max(0, stockLeft)).map((b) => String(b.id)),
+                  )
                 }
-                className="rounded-md bg-brand-900 px-4 py-2 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-50"
+                className="rounded border border-emerald-300 bg-white px-2 py-1 font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-40"
               >
-                {useStock.isPending ? 'Using…' : 'Use for batch'}
+                Select all ({Math.min(useBatchChoices.length, stockLeft)})
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUsingCartridge(null);
-                  setUseBatchId('');
-                  setUseError('');
-                }}
-                className="rounded-md border border-line bg-white px-4 py-2 text-sm hover:bg-brand-50"
-              >
-                Cancel
-              </button>
+              {useBatchIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={useStock.isPending}
+                  onClick={() => setUseBatchIds([])}
+                  className="rounded border border-line bg-white px-2 py-1 text-slate-600 hover:bg-brand-50"
+                >
+                  Clear selection
+                </button>
+              )}
+              <span className="text-[11px] text-emerald-900/80">
+                {useBatchIds.length} batch(es) selected
+              </span>
             </div>
+          )}
+          {!batchesQuery.isLoading && useBatchChoices.length > 0 && (
+            <div className="max-h-64 divide-y divide-emerald-100 overflow-y-auto rounded-lg border border-emerald-200 bg-white">
+              {useBatchChoices.map((b) => {
+                const checked = useBatchIds.includes(String(b.id));
+                const atLimit = !checked && useBatchIds.length >= stockLeft;
+                return (
+                  <label
+                    key={b.id}
+                    className={`flex cursor-pointer items-start gap-2.5 px-3 py-2 text-sm ${
+                      atLimit ? 'cursor-not-allowed opacity-50' : 'hover:bg-emerald-50/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={atLimit || useStock.isPending}
+                      onChange={() => toggleUseBatch(String(b.id))}
+                      className="mt-0.5 h-4 w-4 rounded border-line text-brand-900"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800">{b.batchNo}</span>
+                      <span className="text-slate-600"> — {b.productName}</span>
+                      <span className="text-muted"> — {b.status}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={useBatchIds.length === 0 || useStock.isPending}
+              onClick={() =>
+                useStock.mutate({ cartridgeId: usingCartridge._id, batchIds: useBatchIds })
+              }
+              className="rounded-md bg-brand-900 px-4 py-2 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-50"
+            >
+              {useStock.isPending
+                ? 'Using…'
+                : useBatchIds.length > 1
+                  ? `Use for ${useBatchIds.length} batches`
+                  : 'Use for batch'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUsingCartridge(null);
+                setUseBatchIds([]);
+                setUseError('');
+              }}
+              className="rounded-md border border-line bg-white px-4 py-2 text-sm hover:bg-brand-50"
+            >
+              Cancel
+            </button>
           </div>
           {batchesQuery.isLoading && <p className="text-xs text-muted">Loading batches…</p>}
           {batchesQuery.isError && (
@@ -437,7 +495,7 @@ export function EtoCartridgesPage() {
                         }
                         onClick={() => {
                           setUsingCartridge(c);
-                          setUseBatchId('');
+                          setUseBatchIds([]);
                           setUseError('');
                           setMessage('');
                           window.scrollTo({ top: 0, behavior: 'smooth' });
