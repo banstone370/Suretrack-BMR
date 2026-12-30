@@ -1,8 +1,21 @@
 import { NextFunction, Request, Response } from 'express';
+import { Types } from 'mongoose';
 import { EtoCartridge } from '../models/EtoCartridge.js';
 import { Batch } from '../models/Batch.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { AppError, ok } from '../utils/errors.js';
+import {
+  allocateCartridgeToBatch,
+  releaseBatchFromCartridge,
+} from '../services/etoStockService.js';
+
+const CLOSED_BATCH_STATUSES = new Set([
+  'RELEASED',
+  'DISPATCHED',
+  'CANCELLED',
+  'ARCHIVED',
+  'REJECTED',
+]);
 
 /** Legacy cartridges without stockQuantity fall back to 1 (or 0 when already USED). */
 export function effectiveStockQuantity(cartridge: {
@@ -174,6 +187,109 @@ export async function updateCartridge(req: Request, res: Response, next: NextFun
       entityId: item.id,
       oldValue,
       newValue: serialized,
+      req,
+    });
+    res.json(ok(serialized));
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Manually register an ongoing product batch to an ETO cartridge/batch. */
+export async function useCartridge(req: Request, res: Response, next: NextFunction) {
+  try {
+    const body = (req.body ?? {}) as { batchId?: string };
+    const batchId = String(body.batchId ?? '').trim();
+    if (!batchId || !Types.ObjectId.isValid(batchId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'A valid product batch is required');
+    }
+    const batch = await Batch.findById(batchId);
+    if (!batch) throw new AppError(404, 'NOT_FOUND', 'Product batch not found');
+    if (CLOSED_BATCH_STATUSES.has(String(batch.status))) {
+      throw new AppError(
+        400,
+        'INVALID_STATE',
+        `Batch ${batch.batchNo} is ${String(batch.status)} and cannot be registered to an ETO cartridge`,
+      );
+    }
+
+    const oldCartridge = await EtoCartridge.findById(req.params.id).lean();
+    const { cartridge, snapshot } = await allocateCartridgeToBatch({
+      cartridgeId: req.params.id,
+      batchId: batch._id as Types.ObjectId,
+      batchNo: batch.batchNo,
+    });
+
+    try {
+      const nextData = {
+        ...((batch.bmrData ?? {}) as Record<string, any>),
+        __etoBatch: snapshot,
+      };
+      batch.bmrData = nextData;
+      batch.markModified('bmrData');
+      await batch.save();
+    } catch (err) {
+      // Compensate stock/ledger if persisting the batch snapshot fails.
+      try {
+        await releaseBatchFromCartridge({
+          cartridgeId: String(cartridge._id),
+          batchId: batch._id as Types.ObjectId,
+        });
+      } catch {
+        /* best-effort compensation */
+      }
+      throw err;
+    }
+
+    const serialized = serializeCartridge(cartridge);
+    await writeAudit({
+      actor: req.user,
+      action: 'USE_ETO_CARTRIDGE',
+      entityType: 'EtoCartridge',
+      entityId: String(cartridge._id),
+      oldValue: oldCartridge ? serializeCartridge(oldCartridge as Record<string, any>) : undefined,
+      newValue: { ...serialized, batchId: batch.id, batchNo: batch.batchNo },
+      req,
+    });
+    res.json(ok(serialized));
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Release a product batch manually registered to an ETO cartridge/batch. */
+export async function releaseCartridge(req: Request, res: Response, next: NextFunction) {
+  try {
+    const batchId = String(req.params.batchId ?? '').trim();
+    if (!batchId || !Types.ObjectId.isValid(batchId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'A valid product batch is required');
+    }
+    const batch = await Batch.findById(batchId);
+    const oldCartridge = await EtoCartridge.findById(req.params.id).lean();
+    const { cartridge, released } = await releaseBatchFromCartridge({
+      cartridgeId: req.params.id,
+      batchId: new Types.ObjectId(batchId),
+    });
+
+    if (batch) {
+      const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
+      const sel = data.__etoBatch as Record<string, any> | undefined;
+      if (sel && String(sel.cartridgeId) === String(cartridge._id)) {
+        delete data.__etoBatch;
+        batch.bmrData = data;
+        batch.markModified('bmrData');
+        await batch.save();
+      }
+    }
+
+    const serialized = serializeCartridge(cartridge);
+    await writeAudit({
+      actor: req.user,
+      action: 'RELEASE_ETO_CARTRIDGE',
+      entityType: 'EtoCartridge',
+      entityId: String(cartridge._id),
+      oldValue: oldCartridge ? serializeCartridge(oldCartridge as Record<string, any>) : undefined,
+      newValue: { ...serialized, batchId, batchNo: batch?.batchNo, released },
       req,
     });
     res.json(ok(serialized));

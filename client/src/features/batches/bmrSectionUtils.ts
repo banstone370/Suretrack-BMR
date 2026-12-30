@@ -244,8 +244,12 @@ export interface TableView {
  * Stored batch rows win; otherwise rows generated from the selected column /
  * defaults / blank row count are used, matching the PDF resolver.
  */
-export function resolveTableView(el: SnapEl, stored: unknown): TableView {
-  const resolved = resolveTable(el, {});
+export function resolveTableView(
+  el: SnapEl,
+  stored: unknown,
+  ctx: Record<string, any> = {},
+): TableView {
+  const resolved = resolveTable(el, ctx);
   const columns = resolved.columns;
   const dataColumns = columns.filter((c) => !c.isRowNumber);
   const generated = resolved.rows.map((r) => {
@@ -255,7 +259,13 @@ export function resolveTableView(el: SnapEl, stored: unknown): TableView {
       const cell = r.cells[i];
       if (!cell) return;
       const rawValue = cell.raw;
-      obj[c.key] = rawValue !== undefined && rawValue !== null ? rawValue : cell.text;
+      // Generated values containing placeholders display their resolved text;
+      // other values keep their original scalar type for inputs/checkboxes.
+      const rawText = rawValue !== undefined && rawValue !== null ? String(rawValue) : cell.text;
+      obj[c.key] =
+        rawValue !== undefined && rawValue !== null && !/\{[^}]+\}/.test(rawText)
+          ? rawValue
+          : cell.text;
     });
     return obj;
   });

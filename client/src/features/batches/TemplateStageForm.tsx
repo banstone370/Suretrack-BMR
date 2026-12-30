@@ -37,7 +37,12 @@ import {
   type SignRole,
   type SnapEl,
 } from './bmrSectionUtils';
-import { buildBatchDataContext, resolveBmrText, stripHtmlToText } from '../bmr-templates/resolve';
+import {
+  buildBatchDataContext,
+  buildEtoContext,
+  resolveBmrText,
+  stripHtmlToText,
+} from '../bmr-templates/resolve';
 
 interface EtoCartridge {
   _id: string;
@@ -48,6 +53,12 @@ interface EtoCartridge {
   quantityGrams?: number;
   stockQuantity?: number;
   status: string;
+  usedByBatches?: Array<{
+    batchId?: string;
+    batchNo?: string;
+    sectionId?: string;
+    usedAt?: string;
+  }>;
 }
 
 function etoStockOf(c: Pick<EtoCartridge, 'stockQuantity' | 'status'>): number {
@@ -327,6 +338,11 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     [sectionDef],
   );
   const batchCtx = useMemo(() => buildBatchDataContext(batch as unknown as Record<string, any>), [batch]);
+  const liveEtoSnapshot = data.__etoBatch;
+  const liveCtx = useMemo(
+    () => ({ ...batchCtx, eto: buildEtoContext(liveEtoSnapshot) }),
+    [batchCtx, liveEtoSnapshot],
+  );
   const etoStockEnabled = doc?.settings?.etoStockEnabled === true;
   const etoApplicable = useMemo(() => {
     if (!etoStockEnabled) return false;
@@ -335,7 +351,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     return ETO_SECTION_RE.test(hint);
   }, [etoStockEnabled, sectionId, sectionDef]);
 
-  const sectionInstructions = resolveBmrText(String(sectionDef?.instructions ?? '').trim(), batchCtx, sectionHint);
+  const sectionInstructions = resolveBmrText(String(sectionDef?.instructions ?? '').trim(), liveCtx, sectionHint);
   const instructionElements = useMemo(
     () => elements.filter((el) => isSectionInstructionElement(el)),
     [elements],
@@ -531,14 +547,18 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
       ? (data.__etoBatch as Record<string, any>)
       : null;
   const selectedEtoId = String(etoSelection?.cartridgeId ?? '').trim();
-  const etoUsable = (c: EtoCartridge): boolean => {
-    if (c.status !== 'AVAILABLE' && c.status !== 'RESERVED') return false;
-    if (etoStockOf(c) <= 0) return false;
-    const expiry = new Date(c.expiryDate).getTime();
-    return !Number.isFinite(expiry) || expiry >= Date.now();
-  };
-  const etoOptions = cartridges.filter((c) => etoUsable(c) || c._id === selectedEtoId);
+  const isAllocatedToBatch = (c: EtoCartridge): boolean =>
+    (c.usedByBatches ?? []).some(
+      (u) => String(u.batchId ?? '') === String(batch.id) && u.sectionId === '__batch__',
+    );
+  const allocatedEtoOptions = cartridges.filter(isAllocatedToBatch);
+  // Product batches must be registered to an ETO cartridge on the ETO
+  // Cartridges page first; only registered cartridges can be used here.
+  const etoOptions = cartridges.filter((c) => isAllocatedToBatch(c) || c._id === selectedEtoId);
   const selectedEtoInList = etoOptions.some((c) => c._id === selectedEtoId);
+  const selectedEtoAllocated = etoOptions.some(
+    (c) => c._id === selectedEtoId && isAllocatedToBatch(c),
+  );
   const setEtoSelection = (id: string) => {
     if (!id) {
       setData((prev) => {
@@ -780,7 +800,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               if (el.type === 'bulletList' || el.type === 'numberedList') {
                 const items = Array.isArray(p.items)
                   ? p.items
-                      .map((item: unknown) => resolveBmrText(String(item ?? ''), batchCtx, sectionHint))
+                      .map((item: unknown) => resolveBmrText(String(item ?? ''), liveCtx, sectionHint))
                       .filter(Boolean)
                   : [];
                 if (items.length === 0) return null;
@@ -799,7 +819,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   </ul>
                 );
               }
-              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), batchCtx, sectionHint);
+              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), liveCtx, sectionHint);
               const text = raw.includes('<') ? stripHtmlToText(raw) : raw;
               if (!text.trim()) return null;
               const heading =
@@ -826,7 +846,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               </p>
               {selectedEtoId && (
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                  Reserved for this section
+                  {selectedEtoAllocated ? 'Registered to this batch' : 'Reserved for this section'}
                 </span>
               )}
             </div>
@@ -834,11 +854,17 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               <span className="block text-[10.5px] font-medium text-slate-600">Select ETO batch</span>
               <select
                 className={inputCls}
-                disabled={!editable || cartridgesQuery.isLoading}
+                disabled={
+                  !editable ||
+                  cartridgesQuery.isLoading ||
+                  (allocatedEtoOptions.length === 0 && !selectedEtoId)
+                }
                 value={selectedEtoId}
                 onChange={(e) => setEtoSelection(e.target.value)}
               >
-                <option value="">-- No ETO batch selected --</option>
+                {allocatedEtoOptions.length === 0 && (
+                  <option value="">-- No ETO batch registered to this batch --</option>
+                )}
                 {etoOptions.map((c) => (
                   <option key={c._id} value={c._id}>
                     {c.cartridgeBatchNo} — {c.manufacturer} — stock {etoStockOf(c)} — exp {formatDate(c.expiryDate)}
@@ -865,14 +891,15 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   ? 'Loading ETO cartridge batches…'
                   : cartridgesQuery.isError
                     ? 'Could not load ETO cartridge batches.'
-                    : etoOptions.length === 0
-                      ? 'No ETO cartridge batches with available stock.'
+                    : allocatedEtoOptions.length === 0
+                      ? 'No ETO cartridge is registered to this product batch. Register the batch on the ETO Cartridges page first.'
                       : 'No ETO batch selected for this section.'}
               </p>
             )}
             <p className="text-[10px] text-muted">
-              Selecting a batch reserves 1 stock unit from that ETO batch. Changing or clearing the selection restores
-              the previous batch&apos;s stock. Stock movements are applied when this section is saved.
+              ETO stock is managed manually on the ETO Cartridges page: click Use against a cartridge and select this
+              product batch. Only cartridges registered to this batch are available here, and the registered ETO values
+              fill table cells and label placeholders automatically.
             </p>
           </div>
         )}
@@ -978,9 +1005,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             <div className="grid gap-3 sm:grid-cols-2">
               {manualFields.map((el) => {
                 const p = el.props ?? {};
-                const label = String(p.label || el.type);
+                const label = resolveBmrText(String(p.label || el.type), liveCtx, sectionHint);
                 const fixedDefault = hasFixedDefault(p);
-                const value = fixedDefault ? p.defaultValue : fieldValue(el.id);
+                const rawFieldValue = fixedDefault ? p.defaultValue : fieldValue(el.id);
+                const value = fixedDefault
+                  ? resolveBmrText(String(rawFieldValue ?? ''), liveCtx, sectionHint)
+                  : rawFieldValue;
                 const type = el.type;
                 const disabled = !editable || fixedDefault;
                 let input: React.ReactNode;
@@ -1099,8 +1129,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Tables</h3>
             {manualTables.map((table) => {
               const p = table.props ?? {};
-              const view = resolveTableView(table, data[table.id]);
-              const templateView = resolveTableView(table, undefined);
+              const view = resolveTableView(table, data[table.id], liveCtx);
+              const templateView = resolveTableView(table, undefined, liveCtx);
               const rows = view.rows;
               const dataColumns = view.dataColumns;
               const rowsFromColumn = String(p.rowsFromColumn ?? '').trim();
@@ -1116,7 +1146,9 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-[#eef2f5] px-3 py-1.5">
                     <div>
                       <p className="text-[11px] font-bold text-[#0b4f6c]">
-                        {p.title || `Table - ${dataColumns.length} columns`}
+                        {p.title
+                          ? resolveBmrText(p.title, liveCtx, sectionHint)
+                          : `Table - ${dataColumns.length} columns`}
                       </p>
                       {rowLocked && (
                         <p className="text-[10px] text-muted">
@@ -1256,7 +1288,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                                       title="Pre-filled by the BMR template and locked in batch filling"
                                       className="block min-h-[1.35rem] whitespace-pre-wrap rounded bg-slate-50 px-1.5 py-1 text-[10.5px] text-slate-600"
                                     >
-                                      {cellDisplayValue(lockedValue) || '—'}
+                                      {resolveBmrText(cellDisplayValue(lockedValue), liveCtx, sectionHint) || '—'}
                                     </span>
                                   </td>
                                 );

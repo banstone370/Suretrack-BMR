@@ -18,5 +18,15 @@ router.put(
   requirePermission('eto_cartridge:manage'),
   etoController.updateCartridge,
 );
+router.post(
+  '/:id/use',
+  requirePermission('eto_cartridge:manage'),
+  etoController.useCartridge,
+);
+router.delete(
+  '/:id/use/:batchId',
+  requirePermission('eto_cartridge:manage'),
+  etoController.releaseCartridge,
+);
 
 export default router;

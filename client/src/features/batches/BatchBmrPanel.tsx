@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FileText, Lock } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatDate } from '../../lib/utils';
 import type { BatchDetail } from '../../types';
+import { buildBatchDataContext, resolveBmrText } from '../bmr-templates/resolve';
 import {
   IMAGE_TYPES,
   SIGNATURE_TYPES,
@@ -33,6 +34,7 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
     | { sections?: Array<{ id: string; title?: string; elements?: SnapEl[] }> }
     | undefined;
   const data = (batch.bmrData ?? {}) as Record<string, any>;
+  const ctx = useMemo(() => buildBatchDataContext(batch as unknown as Record<string, any>), [batch]);
   const locked = ['RELEASED', 'DISPATCHED', 'CANCELLED', 'ARCHIVED', 'REJECTED'].includes(batch.status);
   const etoBatch =
     data.__etoBatch && typeof data.__etoBatch === 'object'
@@ -150,9 +152,11 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
                     return (
                       <p key={el.id} className="flex gap-2">
                         <span className="shrink-0 font-medium text-slate-600">
-                          {String(el.props?.label || el.type)}:
+                          {resolveBmrText(String(el.props?.label || el.type), ctx)}:
                         </span>
-                        <span className="text-ink">{yesNo(raw)}</span>
+                        <span className="text-ink">
+                          {resolveBmrText(yesNo(raw), ctx)}
+                        </span>
                       </p>
                     );
                   })}
@@ -161,7 +165,7 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
 
               {section.tables.map((table) => {
                 const p = table.props ?? {};
-                const view = resolveTableView(table, data[table.id]);
+                const view = resolveTableView(table, data[table.id], ctx);
                 return (
                   <div key={table.id} className="overflow-x-auto rounded-lg border border-line">
                     <table className="w-full min-w-[420px] border-collapse text-[10.5px]">
@@ -192,7 +196,7 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
                                 <td key={c.id} className="px-2 py-1 text-ink">
                                   {row?.[c.key] === undefined || row?.[c.key] === null || row?.[c.key] === ''
                                     ? '—'
-                                    : String(row[c.key])}
+                                    : resolveBmrText(String(row[c.key]), ctx)}
                                 </td>
                               ),
                             )}

@@ -86,6 +86,19 @@ export function effectiveStock(doc: {
   return doc.status === 'USED' ? 0 : 1;
 }
 
+/** Ledger entry used when a product batch is manually registered to a cartridge. */
+export const MANUAL_USE_SECTION = '__batch__';
+
+export function manualAllocationForBatch(
+  doc: { usedByBatches?: Array<{ batchId?: unknown; sectionId?: unknown; usedAt?: unknown }> },
+  batchId: string,
+): { batchId?: unknown; sectionId?: unknown; usedAt?: unknown } | undefined {
+  return (doc.usedByBatches ?? []).find(
+    (entry) =>
+      String(entry.batchId ?? '') === batchId && String(entry.sectionId ?? '') === MANUAL_USE_SECTION,
+  );
+}
+
 function ledgerHasBatchSection(
   doc: { usedByBatches?: Array<{ batchId?: unknown; sectionId?: unknown }> },
   batchId: string,
@@ -94,6 +107,132 @@ function ledgerHasBatchSection(
   return (doc.usedByBatches ?? []).some(
     (entry) => String(entry.batchId ?? '') === batchId && String(entry.sectionId ?? '') === sectionId,
   );
+}
+
+function snapshotFromCartridge(
+  cartridge: Record<string, any>,
+  usedAt?: Date,
+): EtoSelection {
+  return {
+    cartridgeId: String(cartridge._id),
+    cartridgeBatchNo: cartridge.cartridgeBatchNo,
+    manufacturer: cartridge.manufacturer,
+    expiryDate: new Date(cartridge.expiryDate).toISOString(),
+    ...(cartridge.receivedDate
+      ? { receivedDate: new Date(cartridge.receivedDate).toISOString() }
+      : {}),
+    ...(cartridge.quantityGrams !== undefined && cartridge.quantityGrams !== null
+      ? { quantityGrams: cartridge.quantityGrams }
+      : {}),
+    usedAt: (usedAt ?? new Date()).toISOString(),
+  };
+}
+
+/**
+ * Manually register one ongoing product batch to an ETO cartridge/batch.
+ * Each registration consumes one stock unit; the same cartridge can be
+ * registered to multiple product batches up to its available stock.
+ */
+export async function allocateCartridgeToBatch(params: {
+  cartridgeId: string;
+  batchId: Types.ObjectId;
+  batchNo?: string;
+  usedAt?: Date;
+}): Promise<{ cartridge: Record<string, any>; snapshot: EtoSelection }> {
+  const { cartridgeId, batchId, batchNo } = params;
+  if (!Types.ObjectId.isValid(cartridgeId)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid ETO cartridge id');
+  }
+  const cartridge = await EtoCartridge.findById(cartridgeId);
+  if (!cartridge) throw new AppError(404, 'NOT_FOUND', 'ETO cartridge not found');
+
+  const status = String(cartridge.status);
+  if (status !== 'AVAILABLE' && status !== 'RESERVED') {
+    throw new AppError(400, 'INVALID_STATE', `Selected ETO cartridge is ${status} and cannot be used`);
+  }
+  if (cartridge.expiryDate && new Date(cartridge.expiryDate).getTime() < Date.now()) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge is expired');
+  }
+  if (effectiveStock(cartridge) <= 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge has no stock remaining');
+  }
+
+  const existingOnSame = (cartridge.usedByBatches ?? []).find(
+    (entry) => String(entry.batchId ?? '') === String(batchId),
+  );
+  if (existingOnSame) {
+    throw new AppError(409, 'CONFLICT', 'This product batch is already registered to this ETO cartridge');
+  }
+  const existingElsewhere = await EtoCartridge.findOne({
+    _id: { $ne: cartridge._id },
+    'usedByBatches.batchId': batchId,
+  }).select('cartridgeBatchNo');
+  if (existingElsewhere) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      `This product batch is already registered to ETO cartridge ${existingElsewhere.cartridgeBatchNo}. Release it there first.`,
+    );
+  }
+
+  const usedAt = params.usedAt ?? new Date();
+  const nextStock = effectiveStock(cartridge) - 1;
+  cartridge.stockQuantity = nextStock;
+  cartridge.usedByBatches = [
+    ...(Array.isArray(cartridge.usedByBatches) ? cartridge.usedByBatches : []),
+    { batchId, batchNo, sectionId: MANUAL_USE_SECTION, usedAt },
+  ];
+  if (nextStock <= 0) cartridge.status = 'USED';
+  cartridge.usedForBatchId = batchId;
+  cartridge.usedDate = usedAt;
+  await cartridge.save();
+
+  return {
+    cartridge: cartridge as unknown as Record<string, any>,
+    snapshot: snapshotFromCartridge(cartridge as unknown as Record<string, any>, usedAt),
+  };
+}
+
+/**
+ * Release a manually registered product batch from a cartridge. Stock consumed
+ * by that batch on this cartridge is restored.
+ */
+export async function releaseBatchFromCartridge(params: {
+  cartridgeId: string;
+  batchId: Types.ObjectId;
+}): Promise<{ cartridge: Record<string, any>; released: number }> {
+  const { cartridgeId, batchId } = params;
+  if (!Types.ObjectId.isValid(cartridgeId)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid ETO cartridge id');
+  }
+  const cartridge = await EtoCartridge.findById(cartridgeId);
+  if (!cartridge) throw new AppError(404, 'NOT_FOUND', 'ETO cartridge not found');
+
+  const ledger = Array.isArray(cartridge.usedByBatches) ? cartridge.usedByBatches : [];
+  const manual = manualAllocationForBatch(cartridge, String(batchId));
+  if (!manual) {
+    throw new AppError(
+      400,
+      'INVALID_STATE',
+      'This product batch is not manually registered to this ETO cartridge',
+    );
+  }
+  const remaining = ledger.filter((entry) => String(entry.batchId ?? '') !== String(batchId));
+  const released = ledger.length - remaining.length;
+  const nextStock = effectiveStock(cartridge) + released;
+  cartridge.stockQuantity = nextStock;
+  cartridge.usedByBatches = remaining;
+  if (cartridge.status === 'USED' && nextStock > 0) cartridge.status = 'AVAILABLE';
+  if (String(cartridge.usedForBatchId ?? '') === String(batchId)) {
+    const last = remaining[remaining.length - 1];
+    cartridge.usedForBatchId = last ? (last.batchId as Types.ObjectId) : undefined;
+  }
+  await cartridge.save();
+
+  return {
+    cartridge: cartridge as unknown as Record<string, any>,
+    released,
+  };
 }
 
 async function releaseCartridge(
@@ -187,8 +326,24 @@ export async function reconcileEtoSelection(params: {
     };
   }
 
+  // A manually registered cartridge for this batch stays selected even when
+  // a section payload omits/clears the selection; stock is managed manually.
+  if (!newSel && oldSel && Types.ObjectId.isValid(oldSel.cartridgeId)) {
+    const oldCartridge = await EtoCartridge.findById(oldSel.cartridgeId);
+    if (oldCartridge && manualAllocationForBatch(oldCartridge, String(batchId))) {
+      return {
+        selection: oldSel,
+        changed: false,
+        changes: [],
+        revert: async () => undefined,
+        commit: () => undefined,
+      };
+    }
+  }
+
   // Validate the requested cartridge completely before restoring/consuming.
   let validatedNew: EtoSelection | null = null;
+  let requestedManual = false;
   if (newSel) {
     if (!Types.ObjectId.isValid(newSel.cartridgeId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid ETO cartridge id');
@@ -196,29 +351,28 @@ export async function reconcileEtoSelection(params: {
     const target = await EtoCartridge.findById(newSel.cartridgeId);
     if (!target) throw new AppError(404, 'NOT_FOUND', 'Selected ETO cartridge was not found');
     const status = String(target.status);
-    if (status !== 'AVAILABLE' && status !== 'RESERVED') {
+    const manual = manualAllocationForBatch(target, String(batchId));
+    if (!manual) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Register this product batch to an ETO cartridge on the ETO Cartridges page before selecting it.',
+      );
+    }
+    if (status === 'EXPIRED' || status === 'QUARANTINE') {
       throw new AppError(400, 'INVALID_STATE', `Selected ETO cartridge is ${status} and cannot be used`);
     }
     if (target.expiryDate && new Date(target.expiryDate).getTime() < Date.now()) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge is expired');
     }
-    if (effectiveStock(target) <= 0) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge has no stock remaining');
-    }
-    if (ledgerHasBatchSection(target, String(batchId), sectionId)) {
+    if (!manual && ledgerHasBatchSection(target, String(batchId), sectionId)) {
       throw new AppError(409, 'CONFLICT', 'This ETO cartridge is already used for this batch section');
     }
-    validatedNew = {
-      cartridgeId: String(target._id),
-      cartridgeBatchNo: target.cartridgeBatchNo,
-      manufacturer: target.manufacturer,
-      expiryDate: new Date(target.expiryDate).toISOString(),
-      ...(target.receivedDate ? { receivedDate: new Date(target.receivedDate).toISOString() } : {}),
-      ...(target.quantityGrams !== undefined && target.quantityGrams !== null
-        ? { quantityGrams: target.quantityGrams }
-        : {}),
-      usedAt: new Date().toISOString(),
-    };
+    requestedManual = Boolean(manual);
+    validatedNew = snapshotFromCartridge(
+      target as unknown as Record<string, any>,
+      manual ? new Date(String(manual.usedAt ?? Date.now())) : new Date(),
+    );
   }
 
   let committed = false;
@@ -238,9 +392,10 @@ export async function reconcileEtoSelection(params: {
     }
   }
 
-  // 2. Consume one unit from the newly selected cartridge.
+  // 2. Consume one unit from the newly selected cartridge only when it was
+  // not already consumed by manual batch registration.
   let consumed = false;
-  if (validatedNew) {
+  if (validatedNew && !requestedManual) {
     try {
       const res = await consumeCartridge(
         validatedNew.cartridgeId,
