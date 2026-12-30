@@ -9,6 +9,7 @@ import { BMRTemplateVersion } from '../models/BMRTemplateVersion.js';
 import { BMRTemplateApproval } from '../models/BMRTemplateApproval.js';
 import { BMRProductAssignment } from '../models/BMRProductAssignment.js';
 import { Product } from '../models/Product.js';
+import { ProcessTemplate } from '../models/ProcessTemplate.js';
 import { User } from '../models/User.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import type { AuthUser } from '../types/express.js';
@@ -1904,6 +1905,63 @@ export interface SeedProductBmrResult {
   skippedExisting: string[];
   productsCreated: number;
   assignmentsCreated: number;
+  processTemplatesCreated: number;
+}
+
+const PRODUCT_PROCESS_STAGES = [
+  'RAW_MATERIAL_QC',
+  'MANUFACTURING',
+  'IN_PROCESS_QC',
+  'VISUAL_INSPECTION',
+  'PACKING',
+  'SEALING',
+  'STERILIZATION',
+  'LABELLING',
+  'STERILITY_TEST',
+  'BET_TEST',
+  'QA_REVIEW',
+  'FINISHED_GOODS',
+  'DISPATCH',
+];
+
+/**
+ * Create the legacy ProcessTemplate that batch creation requires (`Product.processTemplateId`).
+ * Product-wise BMR structure comes from the assigned BMRTemplate; this template only supplies
+ * the process parameters snapshot (sealing modes/SOPs, ETO grams, QC checks, stages).
+ */
+async function createProcessTemplateForSpec(spec: ProductBmrSpec, productId: Types.ObjectId) {
+  return ProcessTemplate.create({
+    productId,
+    name: `${spec.productName} BMR Template`,
+    version: 1,
+    stages: PRODUCT_PROCESS_STAGES,
+    sealingParams: {
+      temperatureC: spec.sealingModes[0]?.temperatureC ?? 200,
+      sopRef: spec.sealingModes[0]?.sopRef ?? 'SOP/MF/011',
+    },
+    sterilizationParams: {
+      temperatureC: 55,
+      durationHours: 4,
+      etoCartridgeGrams: spec.etoGrams,
+      sopRef: spec.etoSop,
+    },
+    sterilitySop: spec.sterilitySop ?? 'SOP/QC/018',
+    betSop: spec.betSop ?? 'SOP/QC/026',
+    storageCondition: 'Store at Room Temperature',
+    rmQcChecks: spec.rmQcChecks,
+    ipqcChecks: spec.ipqcChecks,
+    docId: spec.docId,
+    bmrIssueNo: spec.issueNo ?? '01',
+    bmrEffectiveDate: spec.effectiveDate,
+    manufacturingInstruction: spec.manufacturingSteps.join('\n'),
+    rawMaterials: spec.rawMaterials.map((name) => ({ name })),
+    manufacturingSteps: spec.manufacturingSteps.map((step) => ({ step })),
+    sealingModes: spec.sealingModes,
+    packingType: spec.packingType,
+    extraSections: [],
+    optionalStages: [],
+    isActive: true,
+  });
 }
 
 /**
@@ -1950,6 +2008,7 @@ export async function ensureProductBmrTemplates(
     skippedExisting: [],
     productsCreated: 0,
     assignmentsCreated: 0,
+    processTemplatesCreated: 0,
   };
 
   for (const rawSpec of PRODUCT_BMR_SPECS) {
@@ -2010,6 +2069,19 @@ export async function ensureProductBmrTemplates(
         product.bmrTemplateId = template._id as Types.ObjectId;
         await product.save();
       }
+    }
+
+    // Batch creation requires Product.processTemplateId. Seeded product templates
+    // originally created products without one; link an idempotent ProcessTemplate
+    // (never overwriting an existing linked template).
+    const existingProcessTemplate = product.processTemplateId
+      ? await ProcessTemplate.findById(product.processTemplateId).lean()
+      : null;
+    if (!existingProcessTemplate) {
+      const processTemplate = await createProcessTemplateForSpec(spec, product._id as Types.ObjectId);
+      product.processTemplateId = processTemplate._id as Types.ObjectId;
+      await product.save();
+      result.processTemplatesCreated += 1;
     }
   }
 
