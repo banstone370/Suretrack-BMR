@@ -8,6 +8,7 @@ export function CreateBatchPage() {
   const navigate = useNavigate();
   const [productId, setProductId] = useState('');
   const [batchSize, setBatchSize] = useState(10000);
+  const [catalogueNo, setCatalogueNo] = useState('');
   const [size, setSize] = useState('');
   const [batchNo, setBatchNo] = useState('');
   const [manufacturingDate, setManufacturingDate] = useState(() =>
@@ -36,7 +37,22 @@ export function CreateBatchPage() {
   useEffect(() => {
     if (!selected) return;
     if (selected.defaultBatchSize) setBatchSize(selected.defaultBatchSize);
+    const cats =
+      selected.catalogueNos && selected.catalogueNos.length > 0
+        ? selected.catalogueNos
+        : [selected.catalogueNo];
+    setCatalogueNo(cats[0] ?? '');
+    setSize(
+      selected.sizes && selected.sizes.length > 0 ? selected.sizes[0] : (selected.size ?? ''),
+    );
   }, [selected?._id]);
+
+  const catalogueOptions = selected
+    ? selected.catalogueNos && selected.catalogueNos.length > 0
+      ? selected.catalogueNos
+      : [selected.catalogueNo]
+    : [];
+  const sizeOptions = selected?.sizes ?? [];
 
   const shelfLifeMonths = selected?.shelfLifeMonths || 60;
   const shelfYears =
@@ -49,6 +65,7 @@ export function CreateBatchPage() {
         batchSize: Number(batchSize),
         manufacturingDate,
         batchNo: batchNo.trim() || undefined,
+        catalogueNo: catalogueNo.trim() || undefined,
         size: size.trim() || undefined,
       });
       return data.data;
@@ -103,21 +120,43 @@ export function CreateBatchPage() {
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="block text-sm font-medium">
             Catalogue No.
-            <input
-              value={selected?.catalogueNo ?? ''}
-              readOnly
-              className="mt-1.5 w-full rounded-md border border-line bg-brand-50/50 px-3 py-2 text-muted"
-            />
+            <select
+              value={catalogueNo}
+              onChange={(e) => setCatalogueNo(e.target.value)}
+              required
+              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+            >
+              {catalogueOptions.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="block text-sm font-medium">
             Size / spec
-            <input
-              value={size}
-              onChange={(e) => setSize(e.target.value)}
-              placeholder="e.g. 10X22 (gauge x length)"
-              maxLength={80}
-              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-            />
+            {sizeOptions.length > 0 ? (
+              <select
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+                required
+                className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              >
+                {sizeOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+                placeholder="e.g. 10X22 (gauge x length)"
+                maxLength={80}
+                className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            )}
           </label>
           <label className="block text-sm font-medium">
             Batch No. <span className="font-normal text-muted">(optional — auto if blank)</span>

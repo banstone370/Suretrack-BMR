@@ -107,6 +107,15 @@ export function TemplateStagePage() {
 
   const locked = LOCKED_STATUSES.has(b.status);
   const isComplete = stage.state === 'complete';
+  const isCurrentStage = stage.state === 'current';
+  const stageIndex = (b.processStages ?? []).findIndex((s) => s.sectionId === sectionId);
+  const allEarlierComplete = (b.processStages ?? [])
+    .slice(0, Math.max(0, stageIndex))
+    .every((s) => s.state === 'complete');
+  const noLaterComplete = (b.processStages ?? [])
+    .slice(stageIndex + 1)
+    .every((s) => s.state !== 'complete');
+  const canReopen = isComplete && allEarlierComplete && noLaterComplete;
   const roles: SignRole[] = (() => {
     if (Array.isArray(stage.signRoles) && stage.signRoles.length > 0) return stage.signRoles;
     const signatureMode = stage.signatureMode ?? 'BOTH';
@@ -129,6 +138,7 @@ export function TemplateStagePage() {
   const isAssigned = Boolean(user?.id && assignedIds.has(user.id));
   const canEdit =
     !locked && (hasPermission('batches:edit_production') || hasPermission('products:manage') || isAssigned);
+  const canComplete = canEdit && isCurrentStage;
   const missingRoles = roles.filter((role) => {
     const sig =
       stage.roleSignatures?.[role.id] ??
@@ -158,7 +168,9 @@ export function TemplateStagePage() {
                 ? `Completed${stage.completedAt ? ` on ${formatDate(stage.completedAt)}` : ''}${
                     stage.completedByName ? ` by ${stage.completedByName}` : ''
                   }`
-                : 'Record this section’s BMR entries, then complete the stage with your electronic signature.'}
+                : isCurrentStage
+                  ? 'Record this section’s BMR entries, then complete the stage with your electronic signature.'
+                  : 'This stage is upcoming. Complete the earlier stages first; this section is read-only for now.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -171,7 +183,7 @@ export function TemplateStagePage() {
                 {stage.state === 'current' ? 'In progress' : 'Upcoming'}
               </span>
             )}
-            {!isComplete && canEdit && (
+            {!isComplete && canComplete && (
               <button
                 type="button"
                 onClick={() => {
@@ -190,7 +202,7 @@ export function TemplateStagePage() {
                 <CheckCircle2 size={13} /> Complete stage
               </button>
             )}
-            {isComplete && canEdit && (
+            {isComplete && canEdit && canReopen && (
               <button
                 type="button"
                 disabled={reopen.isPending}

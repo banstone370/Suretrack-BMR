@@ -43,7 +43,9 @@ interface EtoCartridge {
   _id: string;
   cartridgeBatchNo: string;
   manufacturer: string;
+  receivedDate?: string;
   expiryDate: string;
+  quantityGrams?: number;
   stockQuantity?: number;
   status: string;
 }
@@ -66,6 +68,145 @@ interface Props {
 
 const inputCls =
   'w-full rounded-md border border-line bg-white px-2 py-1 text-xs text-ink outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-300 disabled:bg-slate-50 disabled:text-slate-500';
+
+
+interface DateBounds {
+  lower: Date | null;
+  now: Date;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const localDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const localTimeStr = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const localDateTimeStr = (d: Date) => `${localDateStr(d)}T${localTimeStr(d)}`;
+const sameLocalDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+function dateTimeAttrs(kind: 'date' | 'time' | 'datetime', bounds: DateBounds): { min?: string; max?: string } {
+  const { lower, now } = bounds;
+  if (kind === 'date') {
+    return {
+      ...(lower ? { min: localDateStr(lower) } : {}),
+      max: localDateStr(now),
+    };
+  }
+  if (kind === 'time') {
+    return {
+      ...(lower && sameLocalDay(lower, now) ? { min: localTimeStr(lower) } : {}),
+      max: localTimeStr(now),
+    };
+  }
+  return {
+    ...(lower ? { min: localDateTimeStr(lower) } : {}),
+    max: localDateTimeStr(now),
+  };
+}
+
+function parseLocalDateOnlyClient(value: string): Date | null {
+  const v = value.trim();
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return null;
+}
+
+function parseLocalDateTimeClient(value: string): Date | null {
+  const v = value.trim();
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    return new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6] ?? 0),
+    );
+  }
+  m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})[ T](\d{1,2}):(\d{2})$/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]));
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function parseTimeOfDayClient(value: string): { minutes: number } | null {
+  const m = value.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return { minutes: h * 60 + min };
+}
+
+function validateStageDateTimes(
+  elements: SnapEl[],
+  data: Record<string, any>,
+  bounds: DateBounds,
+): string | null {
+  const { lower, now } = bounds;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lowerDay = lower ? new Date(lower.getFullYear(), lower.getMonth(), lower.getDate()) : null;
+  const check = (label: string, kind: string, raw: unknown): string | null => {
+    if (raw === undefined || raw === null) return null;
+    const value = String(raw).trim();
+    if (!value) return null;
+    if (kind === 'date') {
+      const d = parseLocalDateOnlyClient(value);
+      if (!d) return null;
+      if (d.getTime() > today.getTime()) return `${label} cannot be later than today`;
+      if (lowerDay && d.getTime() < lowerDay.getTime()) {
+        return `${label} cannot be earlier than the previous stage / manufacturing date`;
+      }
+    } else if (kind === 'datetime') {
+      const d = parseLocalDateTimeClient(value);
+      if (!d) return null;
+      if (d.getTime() > now.getTime() + 60_000) {
+        return `${label} cannot be later than the current date/time`;
+      }
+      if (lower && d.getTime() < lower.getTime() - 60_000) {
+        return `${label} cannot be earlier than the previous stage / manufacturing date`;
+      }
+    } else if (kind === 'time') {
+      const t = parseTimeOfDayClient(value);
+      if (!t) return null;
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      if (t.minutes > nowMinutes) return `${label} cannot be later than the current time`;
+      if (lower && sameLocalDay(lower, now)) {
+        const lowerMinutes = lower.getHours() * 60 + lower.getMinutes();
+        if (t.minutes < lowerMinutes) return `${label} cannot be earlier than the previous stage time`;
+      }
+    }
+    return null;
+  };
+  for (const el of elements) {
+    const type = String(el.type);
+    const props = (el.props ?? {}) as Record<string, any>;
+    if (type === 'date' || type === 'time' || type === 'datetime') {
+      const e = check(String(props.label || el.id), type, data[el.id]);
+      if (e) return e;
+    } else if (type === 'table') {
+      const cols: Array<Record<string, any>> = Array.isArray(props.columns) ? props.columns : [];
+      const rows: Array<Record<string, any>> = Array.isArray(data[el.id]) ? data[el.id] : [];
+      for (let ri = 0; ri < rows.length; ri += 1) {
+        const row = rows[ri];
+        if (!row || typeof row !== 'object') continue;
+        for (const col of cols) {
+          const ct = String(col.type ?? '');
+          if (ct !== 'date' && ct !== 'time' && ct !== 'datetime') continue;
+          const key = String(col.key ?? col.id ?? '');
+          const e = check(
+            `${String(props.title || 'Table')} row ${ri + 1} - ${String(col.label || key)}`,
+            ct,
+            row[key],
+          );
+          if (e) return e;
+        }
+      }
+    }
+  }
+  return null;
+}
 
 function userDisplay(u: UserOption | undefined): string {
   if (!u) return '';
@@ -150,11 +291,13 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   const firstRoleAssigned = Boolean(firstRole && roleAssignedId(firstRole.id) === user?.id);
   const entriesLocked = signedCount > 0;
   const awaitingReview = signedCount > 0 && signedCount < roles.length;
-  const editable = !locked && !isComplete && !entriesLocked && (isAdmin || isEditor || firstRoleAssigned);
+  const isCurrentStage = stage.state === 'current';
+  const editable = !locked && isCurrentStage && !isComplete && !entriesLocked && (isAdmin || isEditor || firstRoleAssigned);
   const editableAssignRoles = roles.filter((role) => !isTemplateAssignedRole(role));
-  const canAssign = !locked && isAdmin && !isComplete && editableAssignRoles.length > 0;
+  const canAssign = !locked && isCurrentStage && isAdmin && !isComplete && editableAssignRoles.length > 0;
   const canThrowback =
     !locked &&
+    isCurrentStage &&
     !isComplete &&
     !entriesLocked &&
     roles.length >= 2 &&
@@ -199,6 +342,27 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   );
   const manualFields = useMemo(() => elements.filter(isManualField), [elements]);
   const manualTables = useMemo(() => elements.filter(isManualTable), [elements]);
+  const dateBounds = useMemo<DateBounds>(() => {
+    const stages = batch.processStages ?? [];
+    const idx = stages.findIndex((s) => s.sectionId === sectionId);
+    let lower: Date | null = null;
+    if (idx > 0) {
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        const completedAt = stages[i]?.completedAt;
+        if (!completedAt) continue;
+        const d = new Date(completedAt);
+        if (!Number.isNaN(d.getTime())) {
+          lower = d;
+          break;
+        }
+      }
+    }
+    if (!lower && batch.manufacturingDate) {
+      const d = new Date(batch.manufacturingDate);
+      if (!Number.isNaN(d.getTime())) lower = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+    return { lower, now: new Date() };
+  }, [batch.processStages, batch.manufacturingDate, sectionId]);
   const imageElements = useMemo(() => elements.filter((el) => IMAGE_TYPES.has(el.type)), [elements]);
   const signatureElements = useMemo(() => elements.filter((el) => SIGNATURE_TYPES.has(el.type)), [elements]);
 
@@ -352,7 +516,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   };
 
   const canSignRole = (roleId: string): boolean => {
-    if (locked || isComplete || !roles.some((r) => r.id === roleId)) return false;
+    if (locked || !isCurrentStage || isComplete || !roles.some((r) => r.id === roleId)) return false;
     if (roleSig(roleId)?.name) return false;
     const idx = roles.findIndex((r) => r.id === roleId);
     if (idx < 0) return false;
@@ -393,6 +557,9 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
         cartridgeBatchNo: cartridge.cartridgeBatchNo,
         manufacturer: cartridge.manufacturer,
         expiryDate: cartridge.expiryDate,
+        ...(cartridge.receivedDate ? { receivedDate: cartridge.receivedDate } : {}),
+        ...(typeof cartridge.quantityGrams === 'number' ? { quantityGrams: cartridge.quantityGrams } : {}),
+        usedAt: new Date().toISOString(),
       },
     }));
   };
@@ -884,9 +1051,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     </select>
                   );
                 } else if (type === 'date' || type === 'time' || type === 'datetime') {
+                  const attrs = dateTimeAttrs(type, dateBounds);
                   input = (
                     <input
                       type={type === 'date' ? 'date' : type === 'time' ? 'time' : 'datetime-local'}
+                      min={attrs.min}
+                      max={attrs.max}
                       disabled={disabled}
                       className={inputCls}
                       value={typeof value === 'string' ? value : ''}
@@ -1137,6 +1307,16 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                                                 : 'text'
                                       }
                                       step={ctype === 'decimal' ? 'any' : undefined}
+                                      min={
+                                        ctype === 'date' || ctype === 'time' || ctype === 'datetime'
+                                          ? dateTimeAttrs(ctype, dateBounds).min
+                                          : undefined
+                                      }
+                                      max={
+                                        ctype === 'date' || ctype === 'time' || ctype === 'datetime'
+                                          ? dateTimeAttrs(ctype, dateBounds).max
+                                          : undefined
+                                      }
                                       disabled={!editable}
                                       className={inputCls}
                                       value={val ?? ''}
@@ -1165,6 +1345,14 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               onClick={() => {
                 setMsg('');
                 setErr('');
+                const dateError = validateStageDateTimes(elements, data, {
+                  lower: dateBounds.lower,
+                  now: new Date(),
+                });
+                if (dateError) {
+                  setErr(dateError);
+                  return;
+                }
                 save.mutate();
               }}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-700 disabled:opacity-50"

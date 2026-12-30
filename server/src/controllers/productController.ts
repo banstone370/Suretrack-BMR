@@ -89,6 +89,36 @@ function snapshotSections(list: Array<Record<string, any>>) {
   }));
 }
 
+function normalizeCatalogueList(body: { catalogueNo?: string; catalogueNos?: string[] }): string[] {
+  const raw =
+    Array.isArray(body.catalogueNos) && body.catalogueNos.length > 0
+      ? body.catalogueNos
+      : body.catalogueNo
+        ? [body.catalogueNo]
+        : [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const value = String(item ?? '').trim().toUpperCase();
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+function normalizeSizeList(body: { size?: string; sizes?: string[] }): string[] {
+  const raw =
+    Array.isArray(body.sizes) && body.sizes.length > 0
+      ? body.sizes
+      : body.size
+        ? [body.size]
+        : [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const value = String(item ?? '').trim();
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
 export async function listProducts(_req: Request, res: Response, next: NextFunction) {
   try {
     const products = await Product.find({ isActive: true })
@@ -114,8 +144,10 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
   try {
     const body = req.body as {
       name: string;
-      catalogueNo: string;
+      catalogueNo?: string;
+      catalogueNos?: string[];
       size?: string;
+      sizes?: string[];
       description?: string;
       defaultBatchSize?: number;
       shelfLifeMonths: number;
@@ -152,8 +184,13 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       };
     };
 
+    const catalogues = normalizeCatalogueList(body);
+    if (catalogues.length === 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'At least one catalogue number is required');
+    }
+    const sizes = normalizeSizeList(body);
     const existing = await Product.findOne({
-      catalogueNo: body.catalogueNo.trim().toUpperCase(),
+      $or: [{ catalogueNo: { $in: catalogues } }, { catalogueNos: { $in: catalogues } }],
     });
     if (existing) {
       throw new AppError(409, 'CONFLICT', 'Catalogue number already exists');
@@ -205,8 +242,10 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
 
     const product = await Product.create({
       name: body.name.trim(),
-      catalogueNo: body.catalogueNo.trim().toUpperCase(),
-      size: body.size?.trim(),
+      catalogueNo: catalogues[0],
+      catalogueNos: catalogues,
+      size: sizes[0] ?? body.size?.trim(),
+      sizes,
       description: body.description?.trim(),
       defaultBatchSize: body.defaultBatchSize,
       shelfLifeMonths: body.shelfLifeMonths,
@@ -243,21 +282,29 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     if (!product) throw new AppError(404, 'NOT_FOUND', 'Product not found');
 
     const body = req.body as z.infer<typeof updateProductSchema>;
-    if (
-      body.catalogueNo !== undefined &&
-      body.catalogueNo.toUpperCase() !== product.catalogueNo
-    ) {
+    const nextCatalogues =
+      body.catalogueNos !== undefined || body.catalogueNo !== undefined
+        ? normalizeCatalogueList(body)
+        : null;
+    if (nextCatalogues) {
+      if (nextCatalogues.length === 0) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'At least one catalogue number is required');
+      }
       const clash = await Product.findOne({
-        catalogueNo: body.catalogueNo.toUpperCase(),
         _id: { $ne: product._id },
+        $or: [{ catalogueNo: { $in: nextCatalogues } }, { catalogueNos: { $in: nextCatalogues } }],
       });
       if (clash) throw new AppError(409, 'CONFLICT', 'Catalogue number already exists');
     }
+    const nextSizes =
+      body.sizes !== undefined || body.size !== undefined ? normalizeSizeList(body) : null;
 
     const oldValue = {
       name: product.name,
       catalogueNo: product.catalogueNo,
+      catalogueNos: product.catalogueNos ?? [],
       size: product.size,
+      sizes: product.sizes ?? [],
       shelfLifeMonths: product.shelfLifeMonths,
       defaultBatchSize: product.defaultBatchSize,
       description: product.description,
@@ -265,7 +312,14 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     };
 
     if (body.name !== undefined) product.name = body.name;
-    if (body.catalogueNo !== undefined) product.catalogueNo = body.catalogueNo.toUpperCase();
+    if (nextCatalogues) {
+      product.catalogueNo = nextCatalogues[0];
+      product.catalogueNos = nextCatalogues;
+    }
+    if (nextSizes) {
+      product.sizes = nextSizes;
+      product.size = nextSizes[0] ?? undefined;
+    }
     if (body.description !== undefined) product.description = body.description || undefined;
     if (body.defaultBatchSize !== undefined) product.defaultBatchSize = body.defaultBatchSize;
     if (body.shelfLifeMonths !== undefined) product.shelfLifeMonths = body.shelfLifeMonths;
@@ -282,7 +336,9 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
       newValue: {
         name: product.name,
         catalogueNo: product.catalogueNo,
+        catalogueNos: product.catalogueNos ?? [],
         size: product.size,
+        sizes: product.sizes ?? [],
         shelfLifeMonths: product.shelfLifeMonths,
         defaultBatchSize: product.defaultBatchSize,
         description: product.description,

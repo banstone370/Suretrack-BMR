@@ -764,6 +764,18 @@ export function buildSampleContext(): Record<string, any> {
   };
   return {
     sample: true,
+    eto: {
+      cartridgeId: 'sample-eto-cartridge',
+      cartridgeBatchNo: 'ETO-SAMPLE-001',
+      batchNo: 'ETO-SAMPLE-001',
+      manufacturer: 'Sample ETO Supplier',
+      receivedDate: '05/01/2026',
+      expiryDate: '04/01/2028',
+      quantityGrams: 40,
+      quantity: 40,
+      usedAt: '06/01/2026 11:15',
+      selected: true,
+    },
     template: {
       name: 'Sample BMR Template',
       docId: 'ST/BMR/SAMPLE-01',
@@ -833,6 +845,7 @@ export function buildDataContext(params: {
   const { batch, product, snapshot, attachments = [] } = params;
   const snap = snapshot ?? {};
   const process = (batch?.processParamsSnapshot ?? {}) as Record<string, any>;
+  const eto = buildEtoContext((batch?.bmrData as Record<string, any> | undefined)?.__etoBatch);
   const list = attachments.map((a) => ({
     id: String(a.id ?? a._id ?? ''),
     originalName: a.originalName ?? a.name ?? '',
@@ -844,6 +857,7 @@ export function buildDataContext(params: {
   }));
   return {
     sample: false,
+    eto,
     template: {
       name: snap.templateName ?? '',
       docId: snap.docId ?? '',
@@ -987,6 +1001,100 @@ function resolveSopFromContext(ctx: Record<string, any>, line: string, sectionHi
   }
 }
 
+const ETO_FIELD_ALIASES: Record<string, string> = {
+  cartridge_id: 'cartridgeId',
+  cartridgeid: 'cartridgeId',
+  id: 'cartridgeId',
+  batch_no: 'cartridgeBatchNo',
+  batchno: 'cartridgeBatchNo',
+  cartridge_batch_no: 'cartridgeBatchNo',
+  cartridgebatchno: 'cartridgeBatchNo',
+  cartridge_no: 'cartridgeBatchNo',
+  manufacturer: 'manufacturer',
+  make: 'manufacturer',
+  expiry_date: 'expiryDate',
+  expirydate: 'expiryDate',
+  expiry: 'expiryDate',
+  received_date: 'receivedDate',
+  receiveddate: 'receivedDate',
+  received: 'receivedDate',
+  quantity: 'quantityGrams',
+  quantity_grams: 'quantityGrams',
+  quantitygrams: 'quantityGrams',
+  grams: 'quantityGrams',
+  used_at: 'usedAt',
+  usedat: 'usedAt',
+  selected_at: 'usedAt',
+  selectedat: 'usedAt',
+};
+
+function etoFieldKey(token: string): string | null {
+  const cleaned = String(token ?? '').trim();
+  const lower = cleaned.toLowerCase();
+  if (lower.startsWith('eto.')) {
+    const rest = lower.slice(4);
+    return ETO_FIELD_ALIASES[rest] ?? (rest ? cleaned.slice(4) : null);
+  }
+  if (lower.startsWith('eto_')) {
+    const rest = lower.slice(4);
+    return ETO_FIELD_ALIASES[rest] ?? null;
+  }
+  return null;
+}
+
+/** Build the `eto` placeholder context from a stored/selected ETO batch snapshot. */
+export function buildEtoContext(rawSelection: unknown): Record<string, any> {
+  const raw =
+    rawSelection && typeof rawSelection === 'object' && !Array.isArray(rawSelection)
+      ? (rawSelection as Record<string, any>)
+      : {};
+  const cartridgeBatchNo = String(raw.cartridgeBatchNo ?? raw.batchNo ?? '').trim();
+  const cartridgeId = String(raw.cartridgeId ?? raw._id ?? '').trim();
+  const manufacturer = String(raw.manufacturer ?? '').trim();
+  const expiryRaw = raw.expiryDate ?? raw.expiry_date ?? '';
+  const receivedRaw = raw.receivedDate ?? raw.received_date ?? '';
+  const usedRaw = raw.usedAt ?? raw.used_at ?? '';
+  const quantityRaw = raw.quantityGrams ?? raw.quantity_grams ?? raw.quantity ?? '';
+  const expiryDate = expiryRaw ? formatDateValue(expiryRaw, 'date') || String(expiryRaw) : '';
+  const receivedDate = receivedRaw ? formatDateValue(receivedRaw, 'date') || String(receivedRaw) : '';
+  const usedAt = usedRaw ? formatDateValue(usedRaw, 'datetime') || String(usedRaw) : '';
+  const quantityGrams = quantityRaw === '' || quantityRaw === undefined || quantityRaw === null ? '' : quantityRaw;
+  return {
+    cartridgeId,
+    cartridgeBatchNo,
+    batchNo: cartridgeBatchNo,
+    cartridgeNo: cartridgeBatchNo,
+    manufacturer,
+    expiryDate,
+    receivedDate,
+    quantityGrams,
+    quantity: quantityGrams,
+    usedAt,
+    selected: Boolean(cartridgeBatchNo || cartridgeId),
+  };
+}
+
+const ETO_PLACEHOLDER_RE = /\{\s*([A-Za-z][A-Za-z0-9_.]*)\s*\}/g;
+
+function resolveEtoPlaceholders(text: string, ctx: Record<string, any>): string {
+  if (!text || !/\{\s*eto[._]/i.test(text)) return text;
+  const eto = (ctx.eto ?? {}) as Record<string, any>;
+  return text.replace(ETO_PLACEHOLDER_RE, (match, token: string) => {
+    const key = etoFieldKey(token);
+    if (!key) return match;
+    const value = eto[key];
+    if (value === undefined || value === null) return '';
+    return String(value);
+  });
+}
+
+/** Resolve `{eto_batch_no}`, `{eto.manufacturer}`, etc. placeholders using context. */
+export function resolveEtoTextTokens(text: unknown, ctx: Record<string, any> | null | undefined): string {
+  const raw = String(text ?? '');
+  if (!raw) return raw;
+  return resolveEtoPlaceholders(raw, (ctx ?? {}) as Record<string, any>);
+}
+
 /**
  * Resolve `{data_sop}` placeholders in BMR template text using batch process
  * context. Each line/paragraph is matched by its surrounding keywords (e.g.
@@ -1000,20 +1108,24 @@ export function resolveBmrText(
   sectionHint?: string,
 ): string {
   const raw = String(text ?? '');
-  if (!raw || !/\{\s*data_sop\s*\}/i.test(raw)) return raw;
+  if (!raw) return raw;
   const context = (ctx ?? {}) as Record<string, any>;
-  // Split on line breaks and block-level tags so each logical line is matched
-  // independently, while preserving the original markup (including rich text).
-  const parts = raw.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
-  return parts
-    .map((part) => {
-      if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
-      if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
-      const resolved = resolveSopFromContext(context, part, sectionHint);
-      if (!resolved) return part;
-      return part.replace(SOP_PLACEHOLDER_RE, resolved);
-    })
-    .join('');
+  let out = raw;
+  if (/\{\s*data_sop\s*\}/i.test(out)) {
+    // Split on line breaks and block-level tags so each logical line is matched
+    // independently, while preserving the original markup (including rich text).
+    const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+    out = parts
+      .map((part) => {
+        if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
+        if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
+        const resolved = resolveSopFromContext(context, part, sectionHint);
+        if (!resolved) return part;
+        return part.replace(SOP_PLACEHOLDER_RE, resolved);
+      })
+      .join('');
+  }
+  return resolveEtoPlaceholders(out, context);
 }
 
 export interface FieldDisplay {
@@ -1073,13 +1185,13 @@ export function resolveFieldDisplay(
     let text = '';
     if (raw === true) text = type === 'passfail' ? 'PASS' : 'Yes';
     else if (raw === false) text = type === 'passfail' ? 'FAIL' : 'No';
-    else text = formatValue(raw);
+    else text = resolveEtoPlaceholders(formatValue(raw), ctx);
     return { text, raw, hasValue: !isBlank(raw), checked: /pass|yes/i.test(text) };
   }
   const format =
     props.format ||
     (type === 'date' ? 'date' : type === 'time' ? 'time' : type === 'datetime' ? 'datetime' : undefined);
-  const text = formatValue(raw, format);
+  const text = resolveEtoPlaceholders(formatValue(raw, format), ctx);
   return { text, raw, hasValue: !isBlank(raw), checked: false };
 }
 
@@ -1271,7 +1383,7 @@ export function resolveTable(
     columns.push({
       id: c.id,
       key: c.key,
-      label: c.label || c.key,
+      label: resolveBmrText(c.label || c.key, ctx),
       type: c.type,
       width: Number(c.width) || 10,
       align: c.align || 'left',
@@ -1330,7 +1442,7 @@ export function resolveTable(
         value = colDef.defaultValue;
       }
       const display = cellDisplay(value ?? '', col);
-      const cell: ResolvedTableCell = { text: display.text, checked: display.checked, raw: value };
+      const cell: ResolvedTableCell = { text: resolveBmrText(display.text, ctx), checked: display.checked, raw: value };
       for (const rule of props.conditionalFormats as Array<Record<string, any>>) {
         if (rule.column !== '__row' && rule.column !== col.key) continue;
         if (matchRule(value, rule.operator, String(rule.value ?? ''))) {

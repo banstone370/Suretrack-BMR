@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { EtoCartridge } from '../models/EtoCartridge.js';
+import { Batch } from '../models/Batch.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { AppError, ok } from '../utils/errors.js';
 
@@ -78,6 +79,104 @@ export async function createCartridge(req: Request, res: Response, next: NextFun
       req,
     });
     res.status(201).json(ok(serialized));
+  } catch (err) {
+    next(err);
+  }
+}
+
+
+export async function updateCartridge(req: Request, res: Response, next: NextFunction) {
+  try {
+    const item = await EtoCartridge.findById(req.params.id);
+    if (!item) throw new AppError(404, 'NOT_FOUND', 'ETO cartridge not found');
+    const body = req.body as {
+      cartridgeBatchNo?: string;
+      manufacturer?: string;
+      receivedDate?: string;
+      expiryDate?: string;
+      quantityGrams?: number;
+      stockQuantity?: number;
+    };
+    const oldValue = serializeCartridge(item);
+
+    if (body.cartridgeBatchNo !== undefined) {
+      const nextNo = String(body.cartridgeBatchNo).trim();
+      if (!nextNo) throw new AppError(400, 'VALIDATION_ERROR', 'Cartridge batch number is required');
+      if (nextNo !== item.cartridgeBatchNo) {
+        const exists = await EtoCartridge.findOne({ cartridgeBatchNo: nextNo, _id: { $ne: item._id } });
+        if (exists) throw new AppError(409, 'CONFLICT', 'Cartridge batch number already exists');
+      }
+      item.cartridgeBatchNo = nextNo;
+    }
+    if (body.manufacturer !== undefined) {
+      const nextMake = String(body.manufacturer).trim();
+      if (!nextMake) throw new AppError(400, 'VALIDATION_ERROR', 'Manufacturer is required');
+      item.manufacturer = nextMake;
+    }
+    if (body.receivedDate !== undefined) {
+      const d = new Date(body.receivedDate);
+      if (Number.isNaN(d.getTime())) throw new AppError(400, 'VALIDATION_ERROR', 'Received date is invalid');
+      item.receivedDate = d;
+    }
+    if (body.expiryDate !== undefined) {
+      const d = new Date(body.expiryDate);
+      if (Number.isNaN(d.getTime())) throw new AppError(400, 'VALIDATION_ERROR', 'Expiry date is invalid');
+      item.expiryDate = d;
+    }
+    if (body.quantityGrams !== undefined && body.quantityGrams !== null) {
+      const grams = Number(body.quantityGrams);
+      if (!Number.isFinite(grams) || grams < 0) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Quantity (g) must be a non-negative number');
+      }
+      const delta = grams - Number(item.quantityGrams ?? 0);
+      item.quantityGrams = grams;
+      item.quantityRemainingGrams = Math.max(0, Number(item.quantityRemainingGrams ?? 0) + delta);
+    }
+    if (body.stockQuantity !== undefined && body.stockQuantity !== null) {
+      const stock = Number(body.stockQuantity);
+      if (!Number.isInteger(stock) || stock < 0) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Stock quantity must be a whole number of zero or more');
+      }
+      const usedCount = Array.isArray(item.usedByBatches) ? item.usedByBatches.length : 0;
+      if (stock < 0) throw new AppError(400, 'VALIDATION_ERROR', 'Stock quantity cannot be negative');
+      item.stockQuantity = stock;
+      if (item.status === 'AVAILABLE' || item.status === 'USED') {
+        item.status = stock > 0 ? 'AVAILABLE' : 'USED';
+      }
+    }
+    await item.save();
+
+    // Keep snapshots of batches that selected this cartridge in sync so
+    // placeholders and PDFs reflect edited ETO details.
+    const batches = await Batch.find({ 'bmrData.__etoBatch.cartridgeId': String(item._id) });
+    for (const batch of batches) {
+      const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
+      const sel = data.__etoBatch as Record<string, any> | undefined;
+      if (!sel || String(sel.cartridgeId) !== String(item._id)) continue;
+      data.__etoBatch = {
+        ...sel,
+        cartridgeBatchNo: item.cartridgeBatchNo,
+        manufacturer: item.manufacturer,
+        expiryDate: new Date(item.expiryDate).toISOString(),
+        ...(item.receivedDate ? { receivedDate: new Date(item.receivedDate).toISOString() } : {}),
+        quantityGrams: item.quantityGrams,
+      };
+      batch.bmrData = data;
+      batch.markModified('bmrData');
+      await batch.save();
+    }
+
+    const serialized = serializeCartridge(item);
+    await writeAudit({
+      actor: req.user,
+      action: 'UPDATE_ETO_CARTRIDGE',
+      entityType: 'EtoCartridge',
+      entityId: item.id,
+      oldValue,
+      newValue: serialized,
+      req,
+    });
+    res.json(ok(serialized));
   } catch (err) {
     next(err);
   }

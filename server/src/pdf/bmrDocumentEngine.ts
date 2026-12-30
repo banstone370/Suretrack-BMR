@@ -864,7 +864,7 @@ export class BmrDocumentRenderer {
     const font = fieldValueFont(props);
     const labelFont = fieldLabelFont(props);
     const labelSize = Math.max(6.5, Math.min(9.5, num(props.labelSize, size - 1.5)));
-    const label = String(props.label ?? '').trim();
+    const label = String(resolveBmrText(props.label ?? '', this.ctx, this.currentSectionHint)).trim();
     const layoutMode = String(props.layout ?? 'inline');
     const fieldWidth = Math.max(40, width * Math.min(100, Math.max(10, num(props.width, 100))) / 100);
     const innerW = Math.max(20, fieldWidth - style.padding * 2);
@@ -1078,7 +1078,7 @@ export class BmrDocumentRenderer {
     const props = el.props ?? {};
     const type = String(el.type);
     const sig = resolveSignature(el, this.ctx, this.data);
-    const label = String(props.label ?? '').trim() || sig.label || SIGNATURE_LABELS[type] || 'Signature';
+    const label = String(resolveBmrText(props.label ?? '', this.ctx, this.currentSectionHint)).trim() || sig.label || SIGNATURE_LABELS[type] || 'Signature';
     const size = num(props.fontSize, 8.5);
     const digital = type === 'digitalSignature';
     const colorHex = color(props.color, '#14212b');
@@ -1477,7 +1477,7 @@ export class BmrDocumentRenderer {
     doc.save().lineWidth(p.borderWidth).strokeColor(p.borderColor).rect(x, top, width, p.height).stroke().restore();
     doc.save().rect(x + 0.3, top + 0.3, width - 0.6, p.headerH).fill('#eef2f5').restore();
     doc.font(resolveFont(undefined, true, false)).fontSize(8.2).fillColor('#0b4f6c');
-    doc.text(safeText(p.title), x + p.pad, top + 3.4, { width: width - p.pad * 2, lineBreak: false });
+    doc.text(safeText(resolveBmrText(p.title, this.ctx, this.currentSectionHint)), x + p.pad, top + 3.4, { width: width - p.pad * 2, lineBreak: false });
     let cy = top + p.headerH + p.pad;
     p.rows.forEach((row, i) => {
       const nameLines = wrapPlain(doc, row.name, { font: resolveFont(undefined, false, false), size: 8 }, width - p.pad * 2 - 2);
@@ -1595,7 +1595,7 @@ export class BmrDocumentRenderer {
       return Math.round(h * 10) / 10;
     });
 
-    const titleText = safeText(props.title ?? '').trim();
+    const titleText = safeText(resolveBmrText(props.title ?? '', this.ctx, this.currentSectionHint)).trim();
     const titleFont = resolveFont(undefined, true, false);
     const titleLines = titleText ? wrapPlain(doc, titleText, { font: titleFont, size: 8.8 }, tableW) : [];
     const titleHeight = titleLines.length > 0 ? titleLines.length * 11.5 + 2.5 : 0;

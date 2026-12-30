@@ -17,6 +17,8 @@ export interface EtoSelection {
   cartridgeBatchNo: string;
   manufacturer: string;
   expiryDate: string;
+  receivedDate?: string;
+  quantityGrams?: number | string;
   usedAt?: string;
 }
 
@@ -57,11 +59,19 @@ export function normalizeEtoSelection(raw: unknown): EtoSelection | null {
   const src = raw as Record<string, unknown>;
   const cartridgeId = cleanString(src.cartridgeId ?? src._id);
   if (!cartridgeId) return null;
+  const receivedDate = cleanString(src.receivedDate);
+  const quantityRaw = src.quantityGrams;
+  const quantityGrams =
+    typeof quantityRaw === 'number' && Number.isFinite(quantityRaw)
+      ? quantityRaw
+      : cleanString(quantityRaw);
   return {
     cartridgeId,
     cartridgeBatchNo: cleanString(src.cartridgeBatchNo),
     manufacturer: cleanString(src.manufacturer),
     expiryDate: cleanString(src.expiryDate),
+    ...(receivedDate ? { receivedDate } : {}),
+    ...(quantityGrams !== '' ? { quantityGrams } : {}),
     ...(cleanString(src.usedAt) ? { usedAt: cleanString(src.usedAt) } : {}),
   };
 }
@@ -203,6 +213,10 @@ export async function reconcileEtoSelection(params: {
       cartridgeBatchNo: target.cartridgeBatchNo,
       manufacturer: target.manufacturer,
       expiryDate: new Date(target.expiryDate).toISOString(),
+      ...(target.receivedDate ? { receivedDate: new Date(target.receivedDate).toISOString() } : {}),
+      ...(target.quantityGrams !== undefined && target.quantityGrams !== null
+        ? { quantityGrams: target.quantityGrams }
+        : {}),
       usedAt: new Date().toISOString(),
     };
   }

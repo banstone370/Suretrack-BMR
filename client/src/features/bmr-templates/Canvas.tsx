@@ -657,7 +657,7 @@ function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
   const type = el.type;
   const display = resolveField(el, ctx);
   const size = p.fontSize ?? 9.5;
-  const label = String(p.label ?? '').trim();
+  const label = String(resolveBmrText(p.label ?? '', ctx)).trim();
   const stacked = p.layout === 'stacked' || p.layout === 'boxed';
   const widthStyle: React.CSSProperties = { width: `${Math.min(100, Math.max(10, p.width ?? 100))}%` };
   const labelEl = label && (

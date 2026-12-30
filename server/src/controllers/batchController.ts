@@ -153,12 +153,13 @@ export async function getBatch(req: Request, res: Response, next: NextFunction) 
 
 export async function createBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    const { productId, batchNo, batchSize, manufacturingDate, size } = req.body as {
+    const { productId, batchNo, batchSize, manufacturingDate, size, catalogueNo } = req.body as {
       productId: string;
       batchNo?: string;
       batchSize: number;
       manufacturingDate: string | Date;
       size?: string;
+      catalogueNo?: string;
     };
 
     if (!Types.ObjectId.isValid(productId)) {
@@ -181,8 +182,47 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     const mfgDate = new Date(manufacturingDate);
     // Sterility & expiry dates are stamped when sterilization starts, not here.
 
+    const productCatalogues =
+      Array.isArray(product.catalogueNos) && product.catalogueNos.length > 0
+        ? product.catalogueNos
+        : [product.catalogueNo];
+    const requestedCatalogue = catalogueNo?.trim().toUpperCase();
+    const chosenCatalogue = requestedCatalogue
+      ? productCatalogues.find((c) => String(c).trim().toUpperCase() === requestedCatalogue)
+      : productCatalogues[0];
+    if (!chosenCatalogue) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Selected catalogue number is not configured for this product',
+      );
+    }
+
+    const productSizes =
+      Array.isArray(product.sizes) && product.sizes.length > 0 ? product.sizes : [];
+    let chosenSize = size?.trim() || '';
+    if (productSizes.length > 0) {
+      if (!chosenSize) {
+        chosenSize = productSizes[0];
+      } else {
+        const match = productSizes.find(
+          (s) => String(s).trim().toLowerCase() === chosenSize.toLowerCase(),
+        );
+        if (!match) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Selected size/length option is not configured for this product',
+          );
+        }
+        chosenSize = match;
+      }
+    } else if (!chosenSize && product.size) {
+      chosenSize = product.size;
+    }
+
     const resolvedBatchNo =
-      batchNo?.trim() || (await nextBatchNo(product.catalogueNo, mfgDate));
+      batchNo?.trim() || (await nextBatchNo(String(chosenCatalogue), mfgDate));
 
     const exists = await Batch.findOne({ batchNo: resolvedBatchNo });
     if (exists) {
@@ -219,9 +259,13 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       bmrData: {},
       // Size/spec is captured per batch (not on the product master) and appended
       // to the product name, e.g. "PCN CATHETER WITH NEEDLE 10X22".
-      productName: nameWithSize(product.name, size, product.size),
-      catalogueNo: product.catalogueNo,
-      size: size?.trim() || product.size,
+      productName: nameWithSize(
+        product.name,
+        chosenSize,
+        productSizes.length > 0 ? undefined : product.size,
+      ),
+      catalogueNo: String(chosenCatalogue),
+      size: chosenSize || product.size,
       batchSize,
       manufacturingDate: mfgDate,
       status: BatchStatus.DRAFT,

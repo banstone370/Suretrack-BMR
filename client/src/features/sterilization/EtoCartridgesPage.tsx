@@ -48,6 +48,7 @@ export function EtoCartridgesPage() {
     stockQuantity: 1,
   });
   const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const list = useQuery({
     queryKey: ['eto-cartridges'],
@@ -59,11 +60,16 @@ export function EtoCartridgesPage() {
 
   const create = useMutation({
     mutationFn: async () => {
+      if (editingId) {
+        const { data } = await api.put(`/eto-cartridges/${editingId}`, form);
+        return data;
+      }
       const { data } = await api.post('/eto-cartridges', form);
       return data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['eto-cartridges'] });
+      void queryClient.invalidateQueries({ queryKey: ['batches'] });
       setForm({
         cartridgeBatchNo: '',
         manufacturer: '',
@@ -72,12 +78,13 @@ export function EtoCartridgesPage() {
         quantityGrams: 40,
         stockQuantity: 1,
       });
+      setEditingId(null);
       setError('');
     },
     onError: (err: unknown) => {
       setError(
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data
-          ?.error?.message ?? 'Failed to create cartridge',
+          ?.error?.message ?? 'Failed to save cartridge',
       );
     },
   });
@@ -161,14 +168,34 @@ export function EtoCartridgesPage() {
               className="mt-1 w-full rounded-md border border-line px-3 py-2"
             />
           </label>
-          <div className="flex items-end">
+          <div className="flex items-end gap-2">
             <button
               type="submit"
               disabled={create.isPending}
               className="rounded-md bg-brand-900 px-4 py-2 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-60"
             >
-              {create.isPending ? 'Saving…' : 'Add cartridge'}
+              {create.isPending ? 'Saving…' : editingId ? 'Save cartridge' : 'Add cartridge'}
             </button>
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setError('');
+                  setForm({
+                    cartridgeBatchNo: '',
+                    manufacturer: '',
+                    receivedDate: '',
+                    expiryDate: '',
+                    quantityGrams: 40,
+                    stockQuantity: 1,
+                  });
+                }}
+                className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
+              >
+                Cancel
+              </button>
+            )}
           </div>
           {error && <p className="text-sm text-danger sm:col-span-2 lg:col-span-3">{error}</p>}
         </form>
@@ -185,6 +212,7 @@ export function EtoCartridgesPage() {
               <th className="px-5 py-3 font-medium">Expiry</th>
               <th className="px-5 py-3 font-medium">Status</th>
               <th className="px-5 py-3 font-medium">Used by batches</th>
+              <th className="px-5 py-3 font-medium">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -212,11 +240,34 @@ export function EtoCartridgesPage() {
                     '—'
                   )}
                 </td>
+                <td className="px-5 py-3">
+                  {hasPermission('eto_cartridge:manage') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(c._id);
+                        setError('');
+                        setForm({
+                          cartridgeBatchNo: c.cartridgeBatchNo,
+                          manufacturer: c.manufacturer,
+                          receivedDate: String(c.receivedDate ?? '').slice(0, 10),
+                          expiryDate: String(c.expiryDate ?? '').slice(0, 10),
+                          quantityGrams: c.quantityGrams,
+                          stockQuantity: cartridgeStock(c),
+                        });
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-brand-900 hover:bg-brand-50"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
             {list.isSuccess && (list.data?.length ?? 0) === 0 && (
               <tr>
-                <td colSpan={7} className="px-5 py-8 text-center text-muted">
+                <td colSpan={8} className="px-5 py-8 text-center text-muted">
                   No cartridges yet. Run seed or add one above.
                 </td>
               </tr>

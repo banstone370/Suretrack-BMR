@@ -780,7 +780,14 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
       <Group title="Content">
         {isText && (
           <>
-            <Field label={type === 'richText' ? 'HTML content' : 'Text'} hint={type === 'richText' ? 'Supported tags: p, br, b/strong, i/em, u, ul/ol/li' : undefined}>
+            <Field
+              label={type === 'richText' ? 'HTML content' : 'Text'}
+              hint={
+                type === 'richText'
+                  ? 'Supported tags: p, br, b/strong, i/em, u, ul/ol/li. Placeholders: {data_sop}, {eto_batch_no}, {eto.manufacturer}, {eto.expiry_date}, {eto.received_date}, {eto_quantity}, {eto_used_at}'
+                  : 'Placeholders: {data_sop}, {eto_batch_no}, {eto.manufacturer}, {eto.expiry_date}, {eto.received_date}, {eto_quantity}, {eto_used_at}'
+              }
+            >
               <textarea className={inputCls} rows={type === 'richText' || type === 'paragraph' ? 5 : 3} value={p.text ?? ''} onChange={(e) => wrapPatch({ text: e.target.value })} />
             </Field>
             {type === 'richText' && (

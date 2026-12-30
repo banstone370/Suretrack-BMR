@@ -10,7 +10,8 @@ import { defaultSections, serializeSections, type SectionRow } from './templateS
 
 const EMPTY_FORM = {
   name: '',
-  catalogueNo: '',
+  catalogueNos: '',
+  sizes: '',
   description: '',
   defaultBatchSize: '10000',
   expiryYears: '5',
@@ -31,7 +32,8 @@ const EMPTY_FORM = {
 /** Product-master fields only (no process template) used by the edit form. */
 const EMPTY_EDIT_FORM = {
   name: '',
-  catalogueNo: '',
+  catalogueNos: '',
+  sizes: '',
   description: '',
   defaultBatchSize: '10000',
   expiryYears: '5',
@@ -71,9 +73,14 @@ export function ProductsPage() {
 
   const create = useMutation({
     mutationFn: async () => {
+      const catalogueNos = parseLines(form.catalogueNos);
+      const sizes = parseLines(form.sizes);
       const payload = {
         name: form.name.trim(),
-        catalogueNo: form.catalogueNo.trim(),
+        catalogueNo: catalogueNos[0],
+        catalogueNos,
+        size: sizes[0],
+        sizes,
         description: form.description.trim() || undefined,
         defaultBatchSize: Number(form.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(form.expiryYears) * 12),
@@ -114,9 +121,14 @@ export function ProductsPage() {
 
   const update = useMutation({
     mutationFn: async () => {
+      const catalogueNos = parseLines(editForm.catalogueNos);
+      const sizes = parseLines(editForm.sizes);
       const payload = {
         name: editForm.name.trim(),
-        catalogueNo: editForm.catalogueNo.trim(),
+        catalogueNo: catalogueNos[0],
+        catalogueNos,
+        size: sizes[0],
+        sizes,
         description: editForm.description.trim(),
         defaultBatchSize: Number(editForm.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(editForm.expiryYears) * 12),
@@ -170,7 +182,16 @@ export function ProductsPage() {
     setError('');
     setEditForm({
       name: product.name,
-      catalogueNo: product.catalogueNo,
+      catalogueNos: (product.catalogueNos && product.catalogueNos.length > 0
+        ? product.catalogueNos
+        : [product.catalogueNo]
+      ).join('\n'),
+      sizes: (product.sizes && product.sizes.length > 0
+        ? product.sizes
+        : product.size
+          ? [product.size]
+          : []
+      ).join('\n'),
       description: product.description ?? '',
       defaultBatchSize: String(product.defaultBatchSize ?? 10000),
       expiryYears: String(product.shelfLifeMonths / 12),
@@ -265,12 +286,23 @@ export function ProductsPage() {
                 />
               </label>
               <label className="text-sm font-medium">
-                Catalogue No.
-                <input
+                Catalogue numbers (one per line)
+                <textarea
                   required
-                  value={form.catalogueNo}
-                  onChange={(e) => setField('catalogueNo', e.target.value)}
+                  rows={2}
+                  value={form.catalogueNos}
+                  onChange={(e) => setField('catalogueNos', e.target.value)}
                   placeholder="e.g. IN-002"
+                  className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+                />
+              </label>
+              <label className="text-sm font-medium">
+                Size / length options (one per line)
+                <textarea
+                  rows={2}
+                  value={form.sizes}
+                  onChange={(e) => setField('sizes', e.target.value)}
+                  placeholder="e.g. 10X22&#10;12X25"
                   className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
                 />
               </label>
@@ -519,12 +551,23 @@ export function ProductsPage() {
               />
             </label>
             <label className="text-sm font-medium">
-              Catalogue No.
-              <input
+              Catalogue numbers (one per line)
+              <textarea
                 required
-                value={editForm.catalogueNo}
-                onChange={(e) => setEditField('catalogueNo', e.target.value)}
+                rows={2}
+                value={editForm.catalogueNos}
+                onChange={(e) => setEditField('catalogueNos', e.target.value)}
                 placeholder="e.g. IN-002"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Size / length options (one per line)
+              <textarea
+                rows={2}
+                value={editForm.sizes}
+                onChange={(e) => setEditField('sizes', e.target.value)}
+                placeholder="e.g. 10X22&#10;12X25"
                 className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               />
             </label>
@@ -598,7 +641,20 @@ export function ProductsPage() {
               <h2 className="font-display text-lg font-semibold text-brand-900">
                 {product.name}
               </h2>
-              <p className="mt-1 text-sm text-muted">Catalogue: {product.catalogueNo}</p>
+              <p className="mt-1 text-sm text-muted">
+                Catalogue: {(product.catalogueNos && product.catalogueNos.length > 0
+                  ? product.catalogueNos
+                  : [product.catalogueNo]
+                ).join(', ')}
+              </p>
+              {(product.sizes?.length || product.size) ? (
+                <p className="mt-0.5 text-sm text-muted">
+                  Sizes: {(product.sizes && product.sizes.length > 0
+                    ? product.sizes
+                    : [product.size]
+                  ).filter(Boolean).join(', ')}
+                </p>
+              ) : null}
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-xs text-muted">Default batch size</dt>

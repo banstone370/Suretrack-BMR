@@ -3,7 +3,11 @@ import mongoose, { Document, Schema, Types } from 'mongoose';
 export interface IProduct extends Document {
   name: string;
   catalogueNo: string;
+  /** All catalogue numbers configured for this product (catalogueNo is the primary/first). */
+  catalogueNos?: string[];
   size?: string;
+  /** All size / length options configured for this product. */
+  sizes?: string[];
   description?: string;
   defaultBatchSize?: number;
   shelfLifeMonths: number;
@@ -19,7 +23,9 @@ const productSchema = new Schema<IProduct>(
   {
     name: { type: String, required: true, trim: true },
     catalogueNo: { type: String, required: true, unique: true, trim: true },
+    catalogueNos: { type: [String], default: [] },
     size: { type: String, trim: true },
+    sizes: { type: [String], default: [] },
     description: { type: String },
     defaultBatchSize: { type: Number },
     shelfLifeMonths: { type: Number, required: true, default: 60 },

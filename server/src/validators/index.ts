@@ -21,7 +21,9 @@ export const createBatchSchema = z.object({
   batchNo: z.string().min(1).optional(),
   batchSize: z.number().int().positive(),
   manufacturingDate: z.string().or(z.date()),
-  /** Size / spec for this batch, e.g. "10X22" (no longer stored on the product). */
+  /** Catalogue number chosen from the product's configured options. */
+  catalogueNo: z.string().trim().max(120).optional(),
+  /** Size / spec for this batch, e.g. "10X22". */
   size: z.string().trim().max(80).optional(),
 });
 
@@ -99,8 +101,10 @@ export const bmrSectionSchema = z.object({
 
 export const createProductSchema = z.object({
   name: z.string().trim().min(1),
-  catalogueNo: z.string().trim().min(1),
+  catalogueNo: z.string().trim().min(1).optional(),
+  catalogueNos: z.array(z.string().trim().min(1)).max(50).optional(),
   size: z.string().trim().max(80).optional(),
+  sizes: z.array(z.string().trim().min(1)).max(50).optional(),
   description: z.string().trim().optional(),
   defaultBatchSize: z.number().int().positive().optional(),
   shelfLifeMonths: z.number().int().positive().default(60),
@@ -137,6 +141,9 @@ export const createProductSchema = z.object({
 export const updateProductSchema = z.object({
   name: z.string().trim().min(1).optional(),
   catalogueNo: z.string().trim().min(1).optional(),
+  catalogueNos: z.array(z.string().trim().min(1)).max(50).optional(),
+  size: z.string().trim().max(80).optional(),
+  sizes: z.array(z.string().trim().min(1)).max(50).optional(),
   description: z.string().trim().optional(),
   defaultBatchSize: z.number().int().positive().optional(),
   shelfLifeMonths: z.number().int().positive().optional(),

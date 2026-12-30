@@ -675,6 +675,198 @@ function stagesState(batch: IBatch) {
   return { stages, templateStages };
 }
 
+/** Find a section's position in the ordered process stages. */
+function stagePosition(batch: IBatch, sectionId: string) {
+  const stages = templateWorkflow(batch).processStages;
+  const index = stages.findIndex((s) => s.sectionId === sectionId);
+  return { stages, index, target: index >= 0 ? stages[index] : undefined };
+}
+
+/** Stages must be worked strictly in template order. */
+function assertStageIsCurrent(batch: IBatch, sectionId: string, action: string) {
+  const { stages, index, target } = stagePosition(batch, sectionId);
+  if (index < 0 || !target) return;
+  if (target.state === 'complete') {
+    throw new AppError(400, 'INVALID_STATE', `This stage is completed. Reopen it before ${action}.`);
+  }
+  const currentIndex = stages.findIndex((s) => s.state !== 'complete');
+  if (currentIndex !== index) {
+    const blocker = stages[currentIndex];
+    throw new AppError(
+      400,
+      'INVALID_STATE',
+      `Stages must be completed in order. Complete "${blocker?.title ?? blocker?.label ?? 'the current stage'}" before ${action} this stage.`,
+    );
+  }
+}
+
+/** Reopening must not leave a later stage complete while this stage is open. */
+function assertCanReopenStage(batch: IBatch, sectionId: string) {
+  const { stages, index, target } = stagePosition(batch, sectionId);
+  if (index < 0 || !target) return;
+  if (target.state !== 'complete') {
+    throw new AppError(400, 'INVALID_STATE', 'Only a completed stage can be reopened');
+  }
+  const earlierIncomplete = stages.slice(0, index).filter((s) => s.state !== 'complete');
+  if (earlierIncomplete.length > 0) {
+    throw new AppError(
+      400,
+      'INVALID_STATE',
+      `Complete earlier stage "${earlierIncomplete[0]?.title ?? earlierIncomplete[0]?.label ?? ''}" before reopening this stage.`,
+    );
+  }
+  const laterComplete = stages.slice(index + 1).filter((s) => s.state === 'complete');
+  if (laterComplete.length > 0) {
+    throw new AppError(
+      400,
+      'INVALID_STATE',
+      `Reopen later stage "${laterComplete[laterComplete.length - 1]?.title ?? laterComplete[laterComplete.length - 1]?.label ?? ''}" first to preserve stage order.`,
+    );
+  }
+}
+
+function parseLocalDateOnly(value: string): Date | null {
+  const v = value.trim();
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return null;
+}
+
+function parseLocalDateTime(value: string): Date | null {
+  const v = value.trim();
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    return new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6] ?? 0),
+    );
+  }
+  m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})[ T](\d{1,2}):(\d{2})$/);
+  if (m) {
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]));
+  }
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function parseTimeOfDay(value: string): { minutes: number } | null {
+  const m = value.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return { minutes: h * 60 + min };
+}
+
+function formatBoundLabel(d: Date): string {
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Lower bound = previous completed stage (or manufacturing date), upper bound = now. */
+function stageDateTimeBounds(batch: IBatch, sectionId: string): { lower: Date | null; now: Date } {
+  const { stages, index } = stagePosition(batch, sectionId);
+  const now = new Date();
+  let lower: Date | null = null;
+  if (index > 0) {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const completedAt = stages[i]?.completedAt;
+      if (!completedAt) continue;
+      const d = new Date(completedAt);
+      if (!Number.isNaN(d.getTime())) {
+        lower = d;
+        break;
+      }
+    }
+  }
+  if (!lower && batch.manufacturingDate) {
+    const d = new Date(batch.manufacturingDate as unknown as string | Date);
+    if (!Number.isNaN(d.getTime())) {
+      lower = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+  }
+  return { lower, now };
+}
+
+function validateStageDateTimeEntries(batch: IBatch, sectionId: string, data: Record<string, any>) {
+  const { lower, now } = stageDateTimeBounds(batch, sectionId);
+  const errors: string[] = [];
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lowerDay = lower ? new Date(lower.getFullYear(), lower.getMonth(), lower.getDate()) : null;
+
+  const checkValue = (label: string, kind: string, raw: unknown) => {
+    if (raw === undefined || raw === null) return;
+    const value = String(raw).trim();
+    if (!value) return;
+    if (kind === 'date') {
+      const d = parseLocalDateOnly(value);
+      if (!d) return;
+      if (d.getTime() > today.getTime()) {
+        errors.push(`${label} cannot be later than today`);
+      }
+      if (lowerDay && d.getTime() < lowerDay.getTime()) {
+        errors.push(`${label} cannot be earlier than ${formatBoundLabel(lower!)} (earlier stage / manufacturing date)`);
+      }
+    } else if (kind === 'datetime') {
+      const d = parseLocalDateTime(value);
+      if (!d) return;
+      if (d.getTime() > now.getTime() + 60_000) {
+        errors.push(`${label} cannot be later than the current date/time`);
+      }
+      if (lower && d.getTime() < lower.getTime() - 60_000) {
+        errors.push(`${label} cannot be earlier than ${formatBoundLabel(lower)} (earlier stage / manufacturing date)`);
+      }
+    } else if (kind === 'time') {
+      const t = parseTimeOfDay(value);
+      if (!t) return;
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      if (t.minutes > nowMinutes) {
+        errors.push(`${label} cannot be later than the current time`);
+      }
+      if (lower) {
+        const lowerIsToday =
+          lower.getFullYear() === now.getFullYear() &&
+          lower.getMonth() === now.getMonth() &&
+          lower.getDate() === now.getDate();
+        if (lowerIsToday) {
+          const lowerMinutes = lower.getHours() * 60 + lower.getMinutes();
+          if (t.minutes < lowerMinutes) {
+            errors.push(`${label} cannot be earlier than ${formatBoundLabel(lower)} (earlier stage)`);
+          }
+        }
+      }
+    }
+  };
+
+  for (const el of sectionElements(batch, sectionId)) {
+    const type = String(el.type);
+    if (type === 'date' || type === 'time' || type === 'datetime') {
+      checkValue(String(el.props?.label || el.id), type, data[el.id]);
+    } else if (type === 'table') {
+      const cols = Array.isArray(el.props?.columns) ? (el.props!.columns as Array<Record<string, any>>) : [];
+      const rows = Array.isArray(data[el.id]) ? (data[el.id] as Array<Record<string, any>>) : [];
+      rows.forEach((row, ri) => {
+        if (!row || typeof row !== 'object') return;
+        for (const col of cols) {
+          const colType = String(col.type ?? '');
+          if (colType !== 'date' && colType !== 'time' && colType !== 'datetime') continue;
+          const key = String(col.key ?? col.id ?? '');
+          checkValue(`${String(el.props?.title || 'Table')} row ${ri + 1} - ${String(col.label || key)}`, colType, row[key]);
+        }
+      });
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', errors[0]);
+  }
+}
+
 function actorRoleLabel(user: AuthUser): string {
   const labels: Record<string, string> = {
     ADMIN: 'Administrator',
@@ -749,6 +941,7 @@ export async function assignTemplateStage(req: Request, res: Response, next: Nex
     if (isStageRecordComplete(current)) {
       throw new AppError(400, 'INVALID_STATE', 'Reopen the completed stage before changing assigned signers');
     }
+    assertStageIsCurrent(batch, section.sectionId, 'assigning signers to');
     const oldRecord = { ...current };
     const roles = section.signRoles;
     const requested: Record<string, string | null | undefined> = {
@@ -854,6 +1047,7 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
     if (isStageRecordComplete(current)) {
       throw new AppError(400, 'INVALID_STATE', 'Reopen the completed stage before changing signatures');
     }
+    assertStageIsCurrent(batch, section.sectionId, 'signing');
     const admin = isAdmin(req.user!);
     if (!admin) {
       const assignedId = effectiveAssignee(section, current, role.id);
@@ -883,6 +1077,7 @@ export async function signTemplateStage(req: Request, res: Response, next: NextF
       throw new AppError(400, 'INVALID_STATE', `A later sign-off role has already signed this section.`);
     }
     assertRequiredEntriesComplete(batch, section.sectionId, `${label} signs the section`);
+    validateStageDateTimeEntries(batch, section.sectionId, (batch.bmrData ?? {}) as Record<string, any>);
     await verifyESign(req.user!, String(body.password ?? ''));
 
     const signature = {
@@ -957,6 +1152,7 @@ export async function throwbackTemplateStage(req: Request, res: Response, next: 
     if (isStageRecordComplete(current)) {
       throw new AppError(400, 'INVALID_STATE', 'Completed stages must be reopened before they can be thrown back');
     }
+    assertStageIsCurrent(batch, section.sectionId, 'throwing back');
     const firstRole = section.signRoles[0];
     if (!effectiveRoleSignature(current, firstRole.id)) {
       throw new AppError(
@@ -1055,6 +1251,7 @@ export async function uploadTemplateStageImage(req: Request, res: Response, next
     if (isStageRecordComplete(current)) {
       throw new AppError(400, 'INVALID_STATE', 'Reopen the completed stage before uploading images');
     }
+    assertStageIsCurrent(batch, section.sectionId, 'uploading images to');
     if (!canEditStageData(req.user!, section, current)) {
       if (isDataLockedForSignatures(section.signRoles, current)) {
         throw new AppError(
@@ -1140,6 +1337,15 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
     const current = { ...(templateStages[section.sectionId] ?? { lockState: 'OPEN' }) };
     const oldStage = { ...current };
 
+    if (body.data !== undefined) {
+      assertStageIsCurrent(batch, section.sectionId, 'editing entries in');
+    }
+    if (body.completed === true) {
+      assertStageIsCurrent(batch, section.sectionId, 'completing');
+    }
+    if (body.completed === false) {
+      assertCanReopenStage(batch, section.sectionId);
+    }
     if (body.data !== undefined && !canEditStageData(req.user!, section, current)) {
       if (isDataLockedForSignatures(section.signRoles, current)) {
         throw new AppError(
@@ -1177,6 +1383,10 @@ export async function updateTemplateStage(req: Request, res: Response, next: Nex
     if (body.data !== undefined) {
       batch.bmrData = sanitizeSectionData(batch, section, body.data as Record<string, any>);
       batch.markModified('bmrData');
+    }
+
+    if (body.data !== undefined || body.completed === true) {
+      validateStageDateTimeEntries(batch, section.sectionId, (batch.bmrData ?? {}) as Record<string, any>);
     }
 
     if (body.completed === true) {

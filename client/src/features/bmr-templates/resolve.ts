@@ -162,6 +162,19 @@ export function buildSampleContext(templateName = 'Sample BMR Template'): Record
     finishedGoods: { quantity: 10000, storageCondition: 'Store at Room Temperature', doneBy: sig },
   };
   return {
+    eto: {
+      cartridgeId: 'sample-eto-cartridge',
+      cartridgeBatchNo: 'ETO-SAMPLE-001',
+      batchNo: 'ETO-SAMPLE-001',
+      cartridgeNo: 'ETO-SAMPLE-001',
+      manufacturer: 'Sample ETO Supplier',
+      expiryDate: '04/01/2028',
+      receivedDate: '05/01/2026',
+      quantityGrams: 40,
+      quantity: 40,
+      usedAt: '06/01/2026 11:15',
+      selected: true,
+    },
     template: { name: templateName, docId: 'ST/BMR/SAMPLE-01', issueNo: '01', revisionNo: 1, effectiveDate: '05/01/2026' },
     product: {
       name: 'Sample Product',
@@ -236,11 +249,11 @@ export function resolveField(el: Record<string, any>, ctx: Record<string, any>):
     let text = '';
     if (raw === true) text = type === 'passfail' ? 'PASS' : 'Yes';
     else if (raw === false) text = type === 'passfail' ? 'FAIL' : 'No';
-    else text = formatValue(raw);
+    else text = resolveEtoPlaceholders(formatValue(raw), ctx);
     return { text, raw, hasValue: !isBlank(raw), checked: /pass|yes/i.test(text) };
   }
   const format = p.format || (type === 'date' ? 'date' : type === 'time' ? 'time' : type === 'datetime' ? 'datetime' : undefined);
-  return { text: formatValue(raw, format), raw, hasValue: !isBlank(raw), checked: false };
+  return { text: resolveEtoPlaceholders(formatValue(raw, format), ctx), raw, hasValue: !isBlank(raw), checked: false };
 }
 
 export interface SignatureDisplay {
@@ -375,7 +388,7 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
     columns.push({
       id: String(c.id),
       key: String(c.key),
-      label: String(c.label || c.key),
+      label: resolveBmrText(c.label || c.key, ctx),
       type: String(c.type || 'text'),
       width: Number(c.width) || 10,
       align: c.align || 'left',
@@ -427,7 +440,7 @@ export function resolveTable(el: Record<string, any>, ctx: Record<string, any>):
         value = def.defaultValue;
       }
       const display = cellText(value ?? '', col.type);
-      const cell: ResolvedCell = { text: display.text, checked: display.checked, raw: value };
+      const cell: ResolvedCell = { text: resolveBmrText(display.text, ctx), checked: display.checked, raw: value };
       for (const rule of rules) {
         if (rule.column !== '__row' && rule.column !== col.key) continue;
         if (matchRule(value, String(rule.operator), String(rule.value ?? ''))) {
@@ -592,25 +605,123 @@ function resolveSopFromContext(ctx: Record<string, any>, line: string, sectionHi
   }
 }
 
-/** Resolve `{data_sop}` placeholders in BMR template text using batch/process context. */
+const ETO_FIELD_ALIASES: Record<string, string> = {
+  cartridge_id: 'cartridgeId',
+  cartridgeid: 'cartridgeId',
+  id: 'cartridgeId',
+  batch_no: 'cartridgeBatchNo',
+  batchno: 'cartridgeBatchNo',
+  cartridge_batch_no: 'cartridgeBatchNo',
+  cartridgebatchno: 'cartridgeBatchNo',
+  cartridge_no: 'cartridgeBatchNo',
+  manufacturer: 'manufacturer',
+  make: 'manufacturer',
+  expiry_date: 'expiryDate',
+  expirydate: 'expiryDate',
+  expiry: 'expiryDate',
+  received_date: 'receivedDate',
+  receiveddate: 'receivedDate',
+  received: 'receivedDate',
+  quantity: 'quantityGrams',
+  quantity_grams: 'quantityGrams',
+  quantitygrams: 'quantityGrams',
+  grams: 'quantityGrams',
+  used_at: 'usedAt',
+  usedat: 'usedAt',
+  selected_at: 'usedAt',
+  selectedat: 'usedAt',
+};
+
+function etoFieldKey(token: string): string | null {
+  const cleaned = String(token ?? '').trim();
+  const lower = cleaned.toLowerCase();
+  if (lower.startsWith('eto.')) {
+    const rest = lower.slice(4);
+    return ETO_FIELD_ALIASES[rest] ?? (rest ? cleaned.slice(4) : null);
+  }
+  if (lower.startsWith('eto_')) {
+    const rest = lower.slice(4);
+    return ETO_FIELD_ALIASES[rest] ?? null;
+  }
+  return null;
+}
+
+/** Build the `eto` placeholder context from a stored/selected ETO batch snapshot. */
+export function buildEtoContext(rawSelection: unknown): Record<string, any> {
+  const raw =
+    rawSelection && typeof rawSelection === 'object' && !Array.isArray(rawSelection)
+      ? (rawSelection as Record<string, any>)
+      : {};
+  const cartridgeBatchNo = String(raw.cartridgeBatchNo ?? raw.batchNo ?? '').trim();
+  const cartridgeId = String(raw.cartridgeId ?? raw._id ?? '').trim();
+  const manufacturer = String(raw.manufacturer ?? '').trim();
+  const expiryRaw = raw.expiryDate ?? raw.expiry_date ?? '';
+  const receivedRaw = raw.receivedDate ?? raw.received_date ?? '';
+  const usedRaw = raw.usedAt ?? raw.used_at ?? '';
+  const quantityRaw = raw.quantityGrams ?? raw.quantity_grams ?? raw.quantity ?? '';
+  const expiryDate = expiryRaw ? formatDateValue(expiryRaw, 'date') || String(expiryRaw) : '';
+  const receivedDate = receivedRaw ? formatDateValue(receivedRaw, 'date') || String(receivedRaw) : '';
+  const usedAt = usedRaw ? formatDateValue(usedRaw, 'datetime') || String(usedRaw) : '';
+  const quantityGrams = quantityRaw === '' || quantityRaw === undefined || quantityRaw === null ? '' : quantityRaw;
+  return {
+    cartridgeId,
+    cartridgeBatchNo,
+    batchNo: cartridgeBatchNo,
+    cartridgeNo: cartridgeBatchNo,
+    manufacturer,
+    expiryDate,
+    receivedDate,
+    quantityGrams,
+    quantity: quantityGrams,
+    usedAt,
+    selected: Boolean(cartridgeBatchNo || cartridgeId),
+  };
+}
+
+const ETO_PLACEHOLDER_RE = /\{\s*([A-Za-z][A-Za-z0-9_.]*)\s*\}/g;
+
+function resolveEtoPlaceholders(text: string, ctx: Record<string, any>): string {
+  if (!text || !/\{\s*eto[._]/i.test(text)) return text;
+  const eto = (ctx.eto ?? {}) as Record<string, any>;
+  return text.replace(ETO_PLACEHOLDER_RE, (match, token: string) => {
+    const key = etoFieldKey(token);
+    if (!key) return match;
+    const value = eto[key];
+    if (value === undefined || value === null) return '';
+    return String(value);
+  });
+}
+
+/** Resolve ETO placeholders such as `{eto_batch_no}` or `{eto.manufacturer}`. */
+export function resolveEtoTextTokens(text: unknown, ctx: Record<string, any> | null | undefined): string {
+  const raw = String(text ?? '');
+  if (!raw) return raw;
+  return resolveEtoPlaceholders(raw, (ctx ?? {}) as Record<string, any>);
+}
+
+/** Resolve `{data_sop}` and ETO placeholders in BMR template text using batch/process context. */
 export function resolveBmrText(
   text: unknown,
   ctx: Record<string, any> | null | undefined,
   sectionHint?: string,
 ): string {
   const raw = String(text ?? '');
-  if (!raw || !/\{\s*data_sop\s*\}/i.test(raw)) return raw;
+  if (!raw) return raw;
   const context = (ctx ?? {}) as Record<string, any>;
-  const parts = raw.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
-  return parts
-    .map((part) => {
-      if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
-      if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
-      const resolved = resolveSopFromContext(context, part, sectionHint);
-      if (!resolved) return part;
-      return part.replace(SOP_PLACEHOLDER_RE, resolved);
-    })
-    .join('');
+  let out = raw;
+  if (/\{\s*data_sop\s*\}/i.test(out)) {
+    const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+    out = parts
+      .map((part) => {
+        if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
+        if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
+        const resolved = resolveSopFromContext(context, part, sectionHint);
+        if (!resolved) return part;
+        return part.replace(SOP_PLACEHOLDER_RE, resolved);
+      })
+      .join('');
+  }
+  return resolveEtoPlaceholders(out, context);
 }
 
 /**
@@ -624,6 +735,7 @@ export function buildBatchDataContext(batch: Record<string, any> | null | undefi
   const process = (b.processParamsSnapshot ?? {}) as Record<string, any>;
   return {
     sample: false,
+    eto: buildEtoContext((b.bmrData as Record<string, any> | undefined)?.__etoBatch),
     template: {
       name: snap.templateName ?? '',
       docId: snap.docId ?? '',
