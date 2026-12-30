@@ -128,21 +128,39 @@ function snapshotFromCartridge(
   };
 }
 
-/**
- * Manually register one ongoing product batch to an ETO cartridge/batch.
- * Each registration consumes one stock unit; the same cartridge can be
- * registered to multiple product batches up to its available stock.
- */
-export async function allocateCartridgeToBatch(params: {
-  cartridgeId: string;
+export interface CartridgeBatchTarget {
   batchId: Types.ObjectId;
   batchNo?: string;
+}
+
+/**
+ * Manually register one or more ongoing product batches to an ETO
+ * cartridge/batch in one Use action. The whole selection consumes ONE stock
+ * unit; all batch ledger entries share a `stockUnitId` so stock is restored
+ * only when the last batch sharing that unit is released.
+ * A product batch can be registered to only one ETO cartridge at a time.
+ */
+export async function allocateCartridgeToBatches(params: {
+  cartridgeId: string;
+  batches: CartridgeBatchTarget[];
   usedAt?: Date;
-}): Promise<{ cartridge: Record<string, any>; snapshot: EtoSelection }> {
-  const { cartridgeId, batchId, batchNo } = params;
+}): Promise<{
+  cartridge: Record<string, any>;
+  allocations: Array<{ batchId: string; batchNo?: string; snapshot: EtoSelection }>;
+}> {
+  const { cartridgeId, batches } = params;
   if (!Types.ObjectId.isValid(cartridgeId)) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid ETO cartridge id');
   }
+  if (!Array.isArray(batches) || batches.length === 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Select at least one product batch');
+  }
+  const batchIds = batches.map((b) => b.batchId);
+  const uniqueBatchIds = new Set(batchIds.map((id) => String(id)));
+  if (uniqueBatchIds.size !== batchIds.length) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Duplicate product batches were selected');
+  }
+
   const cartridge = await EtoCartridge.findById(cartridgeId);
   if (!cartridge) throw new AppError(404, 'NOT_FOUND', 'ETO cartridge not found');
 
@@ -157,45 +175,86 @@ export async function allocateCartridgeToBatch(params: {
     throw new AppError(400, 'VALIDATION_ERROR', 'Selected ETO cartridge has no stock remaining');
   }
 
-  const existingOnSame = (cartridge.usedByBatches ?? []).find(
-    (entry) => String(entry.batchId ?? '') === String(batchId),
+  const existingOnSame = (cartridge.usedByBatches ?? []).find((entry) =>
+    uniqueBatchIds.has(String(entry.batchId ?? '')),
   );
   if (existingOnSame) {
-    throw new AppError(409, 'CONFLICT', 'This product batch is already registered to this ETO cartridge');
-  }
-  const existingElsewhere = await EtoCartridge.findOne({
-    _id: { $ne: cartridge._id },
-    'usedByBatches.batchId': batchId,
-  }).select('cartridgeBatchNo');
-  if (existingElsewhere) {
+    const match = batches.find(
+      (b) => String(b.batchId) === String(existingOnSame.batchId ?? ''),
+    );
     throw new AppError(
       409,
       'CONFLICT',
-      `This product batch is already registered to ETO cartridge ${existingElsewhere.cartridgeBatchNo}. Release it there first.`,
+      `Product batch ${match?.batchNo || existingOnSame.batchNo || existingOnSame.batchId} is already registered to this ETO cartridge`,
+    );
+  }
+  const existingElsewhere = await EtoCartridge.findOne({
+    _id: { $ne: cartridge._id },
+    'usedByBatches.batchId': { $in: batchIds },
+  }).select('cartridgeBatchNo usedByBatches');
+  if (existingElsewhere) {
+    const clash = (existingElsewhere.usedByBatches ?? []).find((entry) =>
+      uniqueBatchIds.has(String(entry.batchId ?? '')),
+    );
+    const match = batches.find((b) => String(b.batchId) === String(clash?.batchId ?? ''));
+    throw new AppError(
+      409,
+      'CONFLICT',
+      `Product batch ${match?.batchNo || clash?.batchNo || ''} is already registered to ETO cartridge ${existingElsewhere.cartridgeBatchNo}. A product batch can only use one ETO cartridge; release it there first.`,
     );
   }
 
   const usedAt = params.usedAt ?? new Date();
+  const stockUnitId = new Types.ObjectId().toHexString();
   const nextStock = effectiveStock(cartridge) - 1;
   cartridge.stockQuantity = nextStock;
   cartridge.usedByBatches = [
     ...(Array.isArray(cartridge.usedByBatches) ? cartridge.usedByBatches : []),
-    { batchId, batchNo, sectionId: MANUAL_USE_SECTION, usedAt },
+    ...batches.map((b) => ({
+      batchId: b.batchId,
+      batchNo: b.batchNo,
+      sectionId: MANUAL_USE_SECTION,
+      usedAt,
+      stockUnitId,
+    })),
   ];
   if (nextStock <= 0) cartridge.status = 'USED';
-  cartridge.usedForBatchId = batchId;
+  cartridge.usedForBatchId = batches[batches.length - 1].batchId;
   cartridge.usedDate = usedAt;
   await cartridge.save();
 
+  const snapshot = snapshotFromCartridge(
+    cartridge as unknown as Record<string, any>,
+    usedAt,
+  );
   return {
     cartridge: cartridge as unknown as Record<string, any>,
-    snapshot: snapshotFromCartridge(cartridge as unknown as Record<string, any>, usedAt),
+    allocations: batches.map((b) => ({
+      batchId: String(b.batchId),
+      batchNo: b.batchNo,
+      snapshot: { ...snapshot },
+    })),
   };
 }
 
+/** Backwards-compatible single-batch wrapper. */
+export async function allocateCartridgeToBatch(params: {
+  cartridgeId: string;
+  batchId: Types.ObjectId;
+  batchNo?: string;
+  usedAt?: Date;
+}): Promise<{ cartridge: Record<string, any>; snapshot: EtoSelection }> {
+  const result = await allocateCartridgeToBatches({
+    cartridgeId: params.cartridgeId,
+    batches: [{ batchId: params.batchId, batchNo: params.batchNo }],
+    usedAt: params.usedAt,
+  });
+  return { cartridge: result.cartridge, snapshot: result.allocations[0].snapshot };
+}
+
 /**
- * Release a manually registered product batch from a cartridge. Stock consumed
- * by that batch on this cartridge is restored.
+ * Release a manually registered product batch from a cartridge. Its stock unit
+ * is restored only when no other batch remains on that same unit.
  */
 export async function releaseBatchFromCartridge(params: {
   cartridgeId: string;
@@ -217,8 +276,24 @@ export async function releaseBatchFromCartridge(params: {
       'This product batch is not manually registered to this ETO cartridge',
     );
   }
+  const removed = ledger.filter((entry) => String(entry.batchId ?? '') === String(batchId));
   const remaining = ledger.filter((entry) => String(entry.batchId ?? '') !== String(batchId));
-  const released = ledger.length - remaining.length;
+
+  // Count stock units freed: a shared unit is freed only when no remaining
+  // ledger entry still references it. Legacy entries without a unit id each
+  // represent their own unit.
+  const remainingUnitIds = new Set(
+    remaining.map((entry) => entry.stockUnitId).filter((id): id is string => Boolean(id)),
+  );
+  const removedUnitIds = new Set(
+    removed.map((entry) => entry.stockUnitId).filter((id): id is string => Boolean(id)),
+  );
+  let released = 0;
+  for (const id of removedUnitIds) {
+    if (!remainingUnitIds.has(id)) released += 1;
+  }
+  released += removed.filter((entry) => !entry.stockUnitId).length;
+
   const nextStock = effectiveStock(cartridge) + released;
   cartridge.stockQuantity = nextStock;
   cartridge.usedByBatches = remaining;

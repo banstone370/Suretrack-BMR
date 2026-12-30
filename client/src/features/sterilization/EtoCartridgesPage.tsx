@@ -165,7 +165,9 @@ export function EtoCartridgesPage() {
     },
     onSuccess: () => {
       invalidateEto();
-      setMessage('Product batch released from the ETO cartridge; stock restored.');
+      setMessage(
+        'Product batch released from the ETO cartridge. Stock is restored once no batch remains on that stock unit.',
+      );
     },
     onError: (err: unknown) => {
       setMessage('');
@@ -187,11 +189,23 @@ export function EtoCartridgesPage() {
   const useBatchChoices = ongoingBatches.filter(
     (b) => !existingUseBatchIds.has(String(b.id)),
   );
+  // A product batch may only be registered to one ETO cartridge overall.
+  const registeredBatchToCartridge = new Map<string, string>();
+  for (const c of list.data ?? []) {
+    for (const u of c.usedByBatches ?? []) {
+      if (u.sectionId === MANUAL_USE_SECTION) {
+        registeredBatchToCartridge.set(String(u.batchId), c.cartridgeBatchNo);
+      }
+    }
+  }
+  const selectableUseBatches = useBatchChoices.filter(
+    (b) => !registeredBatchToCartridge.has(String(b.id)),
+  );
   const stockLeft = usingCartridge ? cartridgeStock(usingCartridge) : 0;
   const toggleUseBatch = (id: string) => {
     setUseBatchIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length >= stockLeft) return prev;
+      if (stockLeft <= 0) return prev;
       return [...prev, id];
     });
   };
@@ -217,27 +231,27 @@ export function EtoCartridgesPage() {
                 Register product batches to ETO cartridge {usingCartridge.cartridgeBatchNo}
               </h2>
               <p className="mt-0.5 text-[11px] text-emerald-900/80">
-                Tick one or more ongoing product batches. One stock unit is consumed per batch, and each linked
-                batch gets this ETO cartridge&apos;s values in its BMR template automatically.
+                Tick one or more ongoing product batches. One stock unit is consumed for this Use action
+                (regardless of how many batches are selected), and each linked batch gets this ETO
+                cartridge&apos;s values in its BMR template automatically. A product batch can only be
+                registered to one ETO cartridge.
               </p>
             </div>
             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-              Stock: {stockLeft} batch use(s) left
+              Stock: {stockLeft} stock unit(s) left
             </span>
           </div>
           {!batchesQuery.isLoading && useBatchChoices.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
-                disabled={stockLeft <= 0 || useStock.isPending}
+                disabled={stockLeft <= 0 || selectableUseBatches.length === 0 || useStock.isPending}
                 onClick={() =>
-                  setUseBatchIds(
-                    useBatchChoices.slice(0, Math.max(0, stockLeft)).map((b) => String(b.id)),
-                  )
+                  setUseBatchIds(selectableUseBatches.map((b) => String(b.id)))
                 }
                 className="rounded border border-emerald-300 bg-white px-2 py-1 font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-40"
               >
-                Select all ({Math.min(useBatchChoices.length, stockLeft)})
+                Select all ({selectableUseBatches.length})
               </button>
               {useBatchIds.length > 0 && (
                 <button
@@ -258,18 +272,19 @@ export function EtoCartridgesPage() {
             <div className="max-h-64 divide-y divide-emerald-100 overflow-y-auto rounded-lg border border-emerald-200 bg-white">
               {useBatchChoices.map((b) => {
                 const checked = useBatchIds.includes(String(b.id));
-                const atLimit = !checked && useBatchIds.length >= stockLeft;
+                const registeredAt = registeredBatchToCartridge.get(String(b.id));
+                const disabled = Boolean(registeredAt) || stockLeft <= 0 || useStock.isPending;
                 return (
                   <label
                     key={b.id}
-                    className={`flex cursor-pointer items-start gap-2.5 px-3 py-2 text-sm ${
-                      atLimit ? 'cursor-not-allowed opacity-50' : 'hover:bg-emerald-50/60'
+                    className={`flex items-start gap-2.5 px-3 py-2 text-sm ${
+                      disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-emerald-50/60'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={atLimit || useStock.isPending}
+                      disabled={disabled}
                       onChange={() => toggleUseBatch(String(b.id))}
                       className="mt-0.5 h-4 w-4 rounded border-line text-brand-900"
                     />
@@ -277,6 +292,11 @@ export function EtoCartridgesPage() {
                       <span className="font-medium text-slate-800">{b.batchNo}</span>
                       <span className="text-slate-600"> — {b.productName}</span>
                       <span className="text-muted"> — {b.status}</span>
+                      {registeredAt && (
+                        <span className="ml-1 text-[11px] font-medium text-amber-700">
+                          (already registered to ETO {registeredAt})
+                        </span>
+                      )}
                     </span>
                   </label>
                 );
@@ -367,7 +387,7 @@ export function EtoCartridgesPage() {
               className="mt-1 w-full rounded-md border border-line px-3 py-2"
             />
             <span className="mt-1 block text-[11px] text-muted">
-              One stock unit is consumed each time a product batch is registered using the Use button.
+              One stock unit is consumed each time the Use button registers one or more product batches.
             </span>
           </label>
           <label className="text-sm font-medium">

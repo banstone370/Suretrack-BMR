@@ -12,6 +12,8 @@ export interface IEtoCartridgeUsedByBatch {
   batchNo?: string;
   sectionId: string;
   usedAt: Date;
+  /** Shared stock unit id: batches registered in one Use action consume together. */
+  stockUnitId?: string;
 }
 
 export interface IEtoCartridge extends Document {
@@ -38,6 +40,7 @@ const usedByBatchSchema = new Schema<IEtoCartridgeUsedByBatch>(
     batchNo: String,
     sectionId: { type: String, required: true },
     usedAt: { type: Date, default: () => new Date() },
+    stockUnitId: String,
   },
   { _id: false },
 );
