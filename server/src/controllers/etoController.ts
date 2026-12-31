@@ -195,6 +195,34 @@ export async function updateCartridge(req: Request, res: Response, next: NextFun
   }
 }
 
+export async function deleteCartridge(req: Request, res: Response, next: NextFunction) {
+  try {
+    const item = await EtoCartridge.findById(req.params.id);
+    if (!item) throw new AppError(404, 'NOT_FOUND', 'ETO cartridge not found');
+    const linked = Array.isArray(item.usedByBatches) ? item.usedByBatches.length : 0;
+    if (linked > 0) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        `This ETO cartridge is linked to ${linked} product batch${linked === 1 ? '' : 'es'}. Release those batches first, then delete the cartridge.`,
+      );
+    }
+    const oldValue = serializeCartridge(item);
+    await item.deleteOne();
+    await writeAudit({
+      actor: req.user,
+      action: 'DELETE_ETO_CARTRIDGE',
+      entityType: 'EtoCartridge',
+      entityId: String(item._id),
+      oldValue,
+      req,
+    });
+    res.json(ok({ id: String(item._id), deleted: true }));
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** Manually register one or more ongoing product batches to an ETO cartridge/batch. */
 export async function useCartridge(req: Request, res: Response, next: NextFunction) {
   try {

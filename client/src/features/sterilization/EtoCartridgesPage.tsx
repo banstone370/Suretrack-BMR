@@ -158,6 +158,40 @@ export function EtoCartridgesPage() {
     },
   });
 
+  const deleteCartridge = useMutation({
+    mutationFn: async (cartridgeId: string) => {
+      const { data } = await api.delete(`/eto-cartridges/${cartridgeId}`);
+      return data;
+    },
+    onSuccess: (_data, cartridgeId) => {
+      invalidateEto();
+      if (editingId === cartridgeId) {
+        setEditingId(null);
+        setForm({
+          cartridgeBatchNo: '',
+          manufacturer: '',
+          receivedDate: '',
+          expiryDate: '',
+          quantityGrams: 40,
+          stockQuantity: 1,
+        });
+      }
+      if (usingCartridge?._id === cartridgeId) {
+        setUsingCartridge(null);
+        setUseBatchIds([]);
+      }
+      setError('');
+      setMessage('ETO cartridge deleted.');
+    },
+    onError: (err: unknown) => {
+      setMessage('');
+      setError(
+        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data
+          ?.error?.message ?? 'Failed to delete ETO cartridge',
+      );
+    },
+  });
+
   const releaseStock = useMutation({
     mutationFn: async ({ cartridgeId, batchId }: { cartridgeId: string; batchId: string }) => {
       const { data } = await api.delete(`/eto-cartridges/${cartridgeId}/use/${batchId}`);
@@ -543,6 +577,27 @@ export function EtoCartridgesPage() {
                         className="rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-brand-900 hover:bg-brand-50"
                       >
                         Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleteCartridge.isPending}
+                        title={
+                          (c.usedByBatches?.length ?? 0) > 0
+                            ? 'Release all product batches linked to this cartridge before deleting'
+                            : 'Delete this ETO cartridge'
+                        }
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Delete ETO cartridge ${c.cartridgeBatchNo}? This cannot be undone.`,
+                            )
+                          ) {
+                            deleteCartridge.mutate(c._id);
+                          }
+                        }}
+                        className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Delete
                       </button>
                     </div>
                   )}

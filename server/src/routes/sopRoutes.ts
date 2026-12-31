@@ -10,6 +10,7 @@ router.use(requireAuth);
 router.get('/', requirePermission('batches:view_all'), sopController.listSops);
 router.post('/', requirePermission('sops:manage'), sopController.createSop);
 router.patch('/:id', requirePermission('sops:manage'), sopController.updateSop);
+router.delete('/:id', requirePermission('sops:manage'), sopController.deleteSop);
 router.post(
   '/:id/document',
   requirePermission('sops:manage'),

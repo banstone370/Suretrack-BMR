@@ -18,6 +18,11 @@ router.put(
   requirePermission('eto_cartridge:manage'),
   etoController.updateCartridge,
 );
+router.delete(
+  '/:id',
+  requirePermission('eto_cartridge:manage'),
+  etoController.deleteCartridge,
+);
 router.post(
   '/:id/use',
   requirePermission('eto_cartridge:manage'),

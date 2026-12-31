@@ -40,11 +40,17 @@ function parseSections(raw: string): Array<{ title: string; content: string }> {
     .filter((s) => s.title && s.content);
 }
 
+function sectionsToText(sections?: Array<{ title: string; content: string }>): string {
+  return (sections ?? []).map((s) => `${s.title} | ${s.content}`).join('\n');
+}
+
 export function SopsPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY_FORM);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
 
   const list = useQuery({
     queryKey: ['sops'],
@@ -57,21 +63,53 @@ export function SopsPage() {
   const create = useMutation({
     mutationFn: async () => {
       const { sections, ...rest } = form;
-      const { data } = await api.post('/sops', {
+      const payload = {
         ...rest,
         sections: parseSections(sections),
-      });
+      };
+      if (editingId) {
+        const { data } = await api.patch(`/sops/${editingId}`, payload);
+        return data;
+      }
+      const { data } = await api.post('/sops', payload);
       return data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sops'] });
+      const wasEditing = Boolean(editingId);
       setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
+      setEditingId(null);
       setError('');
+      setMessage(wasEditing ? 'SOP updated.' : 'SOP added.');
     },
     onError: (err: unknown) => {
+      setMessage('');
       setError(
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data
-          ?.error?.message ?? 'Failed to create SOP',
+          ?.error?.message ?? 'Failed to save SOP',
+      );
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      const { data } = await api.delete(`/sops/${id}`);
+      return data;
+    },
+    onSuccess: (_data, id) => {
+      void queryClient.invalidateQueries({ queryKey: ['sops'] });
+      if (editingId === id) {
+        setEditingId(null);
+        setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
+      }
+      setError('');
+      setMessage('SOP deleted.');
+    },
+    onError: (err: unknown) => {
+      setMessage('');
+      setError(
+        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data
+          ?.error?.message ?? 'Failed to delete SOP',
       );
     },
   });
@@ -89,6 +127,12 @@ export function SopsPage() {
           Controlled procedures referenced by batch process templates
         </p>
       </div>
+
+      {message && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          {message}
+        </p>
+      )}
 
       {hasPermission('sops:manage') && (
         <form
@@ -170,13 +214,28 @@ export function SopsPage() {
             />
           </label>
           <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={create.isPending}
-              className="rounded-md bg-brand-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
-            >
-              {create.isPending ? 'Saving…' : 'Add SOP'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={create.isPending}
+                className="rounded-md bg-brand-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+              >
+                {create.isPending ? 'Saving…' : editingId ? 'Save SOP' : 'Add SOP'}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null);
+                    setError('');
+                    setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
+                  }}
+                  className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             {error && <p className="mt-2 text-sm text-danger">{error}</p>}
           </div>
         </form>
@@ -192,6 +251,9 @@ export function SopsPage() {
               <th className="px-5 py-3 font-medium">Effective</th>
               <th className="px-5 py-3 font-medium">Status</th>
               <th className="px-5 py-3 font-medium">Document</th>
+              {hasPermission('sops:manage') && (
+                <th className="px-5 py-3 font-medium">Actions</th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -254,6 +316,52 @@ export function SopsPage() {
                     )}
                   </div>
                 </td>
+                {hasPermission('sops:manage') && (
+                  <td className="px-5 py-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(sop._id);
+                          setError('');
+                          setMessage('');
+                          setForm({
+                            sopNo: sop.sopNo,
+                            title: sop.title,
+                            version: sop.version,
+                            effectiveDate: String(sop.effectiveDate ?? '').slice(0, 10),
+                            description: sop.description ?? '',
+                            sections: sectionsToText(sop.sections),
+                            status: (sop.status as
+                              | 'DRAFT'
+                              | 'APPROVED'
+                              | 'SUPERSEDED') ?? 'DRAFT',
+                          });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-brand-900 hover:bg-brand-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Delete SOP ${sop.sopNo} (${sop.title})? This also removes its uploaded document.`,
+                            )
+                          ) {
+                            remove.mutate(sop._id);
+                          }
+                        }}
+                        className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
