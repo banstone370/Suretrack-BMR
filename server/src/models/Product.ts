@@ -6,8 +6,12 @@ export interface IProduct extends Document {
   /** All catalogue numbers configured for this product (catalogueNo is the primary/first). */
   catalogueNos?: string[];
   size?: string;
-  /** All size / length options configured for this product. */
+  /** All size / length options configured for this product (e.g. "18G X 10 cm"). */
   sizes?: string[];
+  /** All type / variant options configured for this product. */
+  variants?: string[];
+  /** Product category, e.g. "Cardiology". */
+  category?: string;
   description?: string;
   defaultBatchSize?: number;
   shelfLifeMonths: number;
@@ -26,6 +30,8 @@ const productSchema = new Schema<IProduct>(
     catalogueNos: { type: [String], default: [] },
     size: { type: String, trim: true },
     sizes: { type: [String], default: [] },
+    variants: { type: [String], default: [] },
+    category: { type: String, trim: true },
     description: { type: String },
     defaultBatchSize: { type: Number },
     shelfLifeMonths: { type: Number, required: true, default: 60 },

@@ -119,6 +119,35 @@ function normalizeSizeList(body: { size?: string; sizes?: string[] }): string[] 
   return out;
 }
 
+function normalizeVariantList(body: { variants?: string[] }): string[] {
+  const raw = Array.isArray(body.variants) ? body.variants : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const value = String(item ?? '').trim();
+    const key = value.toLowerCase();
+    if (value && !seen.has(key)) {
+      seen.add(key);
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function findProductByName(name: string, excludeId?: string) {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const query: Record<string, unknown> = {
+    name: { $regex: `^${escapeRegex(trimmed)}$`, $options: 'i' },
+  };
+  if (excludeId) query._id = { $ne: excludeId };
+  return Product.findOne(query);
+}
+
 export async function listProducts(_req: Request, res: Response, next: NextFunction) {
   try {
     const products = await Product.find({ isActive: true })
@@ -148,6 +177,8 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       catalogueNos?: string[];
       size?: string;
       sizes?: string[];
+      variants?: string[];
+      category?: string;
       description?: string;
       defaultBatchSize?: number;
       shelfLifeMonths: number;
@@ -189,11 +220,16 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       throw new AppError(400, 'VALIDATION_ERROR', 'At least one catalogue number is required');
     }
     const sizes = normalizeSizeList(body);
+    const variants = normalizeVariantList(body);
     const existing = await Product.findOne({
       $or: [{ catalogueNo: { $in: catalogues } }, { catalogueNos: { $in: catalogues } }],
     });
     if (existing) {
       throw new AppError(409, 'CONFLICT', 'Catalogue number already exists');
+    }
+    const sameName = await findProductByName(body.name);
+    if (sameName) {
+      throw new AppError(409, 'CONFLICT', 'Product name already exists');
     }
 
     const tpl = body.processTemplate;
@@ -246,6 +282,8 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       catalogueNos: catalogues,
       size: sizes[0] ?? body.size?.trim(),
       sizes,
+      variants,
+      category: body.category?.trim() || undefined,
       description: body.description?.trim(),
       defaultBatchSize: body.defaultBatchSize,
       shelfLifeMonths: body.shelfLifeMonths,
@@ -298,6 +336,11 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     }
     const nextSizes =
       body.sizes !== undefined || body.size !== undefined ? normalizeSizeList(body) : null;
+    const nextVariants = body.variants !== undefined ? normalizeVariantList(body) : null;
+    if (body.name !== undefined) {
+      const clashName = await findProductByName(body.name, product.id);
+      if (clashName) throw new AppError(409, 'CONFLICT', 'Product name already exists');
+    }
 
     const oldValue = {
       name: product.name,
@@ -305,6 +348,8 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
       catalogueNos: product.catalogueNos ?? [],
       size: product.size,
       sizes: product.sizes ?? [],
+      variants: product.variants ?? [],
+      category: product.category,
       shelfLifeMonths: product.shelfLifeMonths,
       defaultBatchSize: product.defaultBatchSize,
       description: product.description,
@@ -320,6 +365,8 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
       product.sizes = nextSizes;
       product.size = nextSizes[0] ?? undefined;
     }
+    if (nextVariants) product.variants = nextVariants;
+    if (body.category !== undefined) product.category = body.category.trim() || undefined;
     if (body.description !== undefined) product.description = body.description || undefined;
     if (body.defaultBatchSize !== undefined) product.defaultBatchSize = body.defaultBatchSize;
     if (body.shelfLifeMonths !== undefined) product.shelfLifeMonths = body.shelfLifeMonths;
@@ -339,6 +386,8 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
         catalogueNos: product.catalogueNos ?? [],
         size: product.size,
         sizes: product.sizes ?? [],
+        variants: product.variants ?? [],
+        category: product.category,
         shelfLifeMonths: product.shelfLifeMonths,
         defaultBatchSize: product.defaultBatchSize,
         description: product.description,

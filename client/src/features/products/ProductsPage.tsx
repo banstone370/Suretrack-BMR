@@ -10,8 +10,10 @@ import { defaultSections, serializeSections, type SectionRow } from './templateS
 
 const EMPTY_FORM = {
   name: '',
+  category: '',
   catalogueNos: '',
   sizes: '',
+  variants: '',
   description: '',
   expiryYears: '5',
   sealingTemperatureC: '200',
@@ -31,8 +33,10 @@ const EMPTY_FORM = {
 /** Product-master fields only (no process template) used by the edit form. */
 const EMPTY_EDIT_FORM = {
   name: '',
+  category: '',
   catalogueNos: '',
   sizes: '',
+  variants: '',
   description: '',
   expiryYears: '5',
 };
@@ -73,12 +77,15 @@ export function ProductsPage() {
     mutationFn: async () => {
       const catalogueNos = parseLines(form.catalogueNos);
       const sizes = parseLines(form.sizes);
+      const variants = parseLines(form.variants);
       const payload = {
         name: form.name.trim(),
+        category: form.category.trim() || undefined,
         catalogueNo: catalogueNos[0],
         catalogueNos,
         size: sizes[0],
         sizes,
+        variants,
         description: form.description.trim() || undefined,
         shelfLifeMonths: Math.round(Number(form.expiryYears) * 12),
         processTemplate: {
@@ -120,12 +127,15 @@ export function ProductsPage() {
     mutationFn: async () => {
       const catalogueNos = parseLines(editForm.catalogueNos);
       const sizes = parseLines(editForm.sizes);
+      const variants = parseLines(editForm.variants);
       const payload = {
         name: editForm.name.trim(),
+        category: editForm.category.trim() || undefined,
         catalogueNo: catalogueNos[0],
         catalogueNos,
         size: sizes[0],
         sizes,
+        variants,
         description: editForm.description.trim(),
         shelfLifeMonths: Math.round(Number(editForm.expiryYears) * 12),
       };
@@ -178,6 +188,7 @@ export function ProductsPage() {
     setError('');
     setEditForm({
       name: product.name,
+      category: product.category ?? '',
       catalogueNos: (product.catalogueNos && product.catalogueNos.length > 0
         ? product.catalogueNos
         : [product.catalogueNo]
@@ -188,6 +199,7 @@ export function ProductsPage() {
           ? [product.size]
           : []
       ).join('\n'),
+      variants: (product.variants ?? []).join('\n'),
       description: product.description ?? '',
       expiryYears: String(product.shelfLifeMonths / 12),
     });
@@ -281,6 +293,15 @@ export function ProductsPage() {
                 />
               </label>
               <label className="text-sm font-medium">
+                Category
+                <input
+                  value={form.category}
+                  onChange={(e) => setField('category', e.target.value)}
+                  placeholder="e.g. Cardiology"
+                  className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+                />
+              </label>
+              <label className="text-sm font-medium">
                 Catalogue numbers (one per line)
                 <textarea
                   required
@@ -292,12 +313,22 @@ export function ProductsPage() {
                 />
               </label>
               <label className="text-sm font-medium">
-                Size / length options (one per line)
+                Size/Gauge/Fr X Length (one per line)
                 <textarea
                   rows={2}
                   value={form.sizes}
                   onChange={(e) => setField('sizes', e.target.value)}
-                  placeholder="e.g. 10X22&#10;12X25"
+                  placeholder="e.g. 18G X 10 cm&#10;20G X 8 cm"
+                  className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+                />
+              </label>
+              <label className="text-sm font-medium">
+                Type / Variant (one per line)
+                <textarea
+                  rows={2}
+                  value={form.variants}
+                  onChange={(e) => setField('variants', e.target.value)}
+                  placeholder="e.g. ARTERIAL CATHETER KIT"
                   className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
                 />
               </label>
@@ -535,6 +566,15 @@ export function ProductsPage() {
               />
             </label>
             <label className="text-sm font-medium">
+              Category
+              <input
+                value={editForm.category}
+                onChange={(e) => setEditField('category', e.target.value)}
+                placeholder="e.g. Cardiology"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
               Catalogue numbers (one per line)
               <textarea
                 required
@@ -546,12 +586,22 @@ export function ProductsPage() {
               />
             </label>
             <label className="text-sm font-medium">
-              Size / length options (one per line)
+              Size/Gauge/Fr X Length (one per line)
               <textarea
                 rows={2}
                 value={editForm.sizes}
                 onChange={(e) => setEditField('sizes', e.target.value)}
-                placeholder="e.g. 10X22&#10;12X25"
+                placeholder="e.g. 18G X 10 cm&#10;20G X 8 cm"
+                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Type / Variant (one per line)
+              <textarea
+                rows={2}
+                value={editForm.variants}
+                onChange={(e) => setEditField('variants', e.target.value)}
+                placeholder="e.g. ARTERIAL CATHETER KIT"
                 className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               />
             </label>
@@ -614,20 +664,33 @@ export function ProductsPage() {
               <h2 className="font-display text-lg font-semibold text-brand-900">
                 {product.name}
               </h2>
+              {product.category && (
+                <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-muted">
+                  {product.category}
+                </p>
+              )}
               <p className="mt-1 text-sm text-muted">
-                Catalogue: {(product.catalogueNos && product.catalogueNos.length > 0
+                <span className="font-medium text-ink">Catalogue numbers:</span>{' '}
+                {(product.catalogueNos && product.catalogueNos.length > 0
                   ? product.catalogueNos
                   : [product.catalogueNo]
                 ).join(', ')}
               </p>
               {(product.sizes?.length || product.size) ? (
                 <p className="mt-0.5 text-sm text-muted">
-                  Sizes: {(product.sizes && product.sizes.length > 0
+                  <span className="font-medium text-ink">Size/Gauge/Fr X Length:</span>{' '}
+                  {(product.sizes && product.sizes.length > 0
                     ? product.sizes
                     : [product.size]
                   ).filter(Boolean).join(', ')}
                 </p>
               ) : null}
+              {product.variants && product.variants.length > 0 && (
+                <p className="mt-0.5 text-sm text-muted">
+                  <span className="font-medium text-ink">Type/Variant:</span>{' '}
+                  {product.variants.join(', ')}
+                </p>
+              )}
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-xs text-muted">Shelf life</dt>

@@ -47,6 +47,8 @@ export interface Product {
   catalogueNos?: string[];
   size?: string;
   sizes?: string[];
+  variants?: string[];
+  category?: string;
   description?: string;
   defaultBatchSize?: number;
   shelfLifeMonths: number;
