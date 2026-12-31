@@ -7,7 +7,7 @@ import type { ApiResponse, BatchDetail, Product } from '../../types';
 export function CreateBatchPage() {
   const navigate = useNavigate();
   const [productId, setProductId] = useState('');
-  const [batchSize, setBatchSize] = useState(10000);
+  const [batchSize, setBatchSize] = useState('');
   const [catalogueNo, setCatalogueNo] = useState('');
   const [size, setSize] = useState('');
   const [batchNo, setBatchNo] = useState('');
@@ -28,15 +28,12 @@ export function CreateBatchPage() {
 
   useEffect(() => {
     if (!productId && products.data?.[0]) {
-      const p = products.data[0];
-      setProductId(p._id);
-      if (p.defaultBatchSize) setBatchSize(p.defaultBatchSize);
+      setProductId(products.data[0]._id);
     }
   }, [products.data, productId]);
 
   useEffect(() => {
     if (!selected) return;
-    if (selected.defaultBatchSize) setBatchSize(selected.defaultBatchSize);
     const cats =
       selected.catalogueNos && selected.catalogueNos.length > 0
         ? selected.catalogueNos
@@ -82,6 +79,10 @@ export function CreateBatchPage() {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!batchSize.trim() || !Number.isFinite(Number(batchSize)) || Number(batchSize) < 1) {
+      setError('Batch size is required');
+      return;
+    }
     create.mutate();
   }
 
@@ -171,12 +172,14 @@ export function CreateBatchPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm font-medium">
-            Batch Size
+            Batch Size <span className="text-danger">*</span>
             <input
               type="number"
               min={1}
+              step={1}
               value={batchSize}
-              onChange={(e) => setBatchSize(Number(e.target.value))}
+              onChange={(e) => setBatchSize(e.target.value)}
+              placeholder="Enter batch size"
               className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               required
             />

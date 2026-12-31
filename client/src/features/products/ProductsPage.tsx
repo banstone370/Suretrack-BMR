@@ -13,7 +13,6 @@ const EMPTY_FORM = {
   catalogueNos: '',
   sizes: '',
   description: '',
-  defaultBatchSize: '10000',
   expiryYears: '5',
   sealingTemperatureC: '200',
   sealingSopRef: 'SOP/MF/011',
@@ -35,7 +34,6 @@ const EMPTY_EDIT_FORM = {
   catalogueNos: '',
   sizes: '',
   description: '',
-  defaultBatchSize: '10000',
   expiryYears: '5',
 };
 
@@ -82,7 +80,6 @@ export function ProductsPage() {
         size: sizes[0],
         sizes,
         description: form.description.trim() || undefined,
-        defaultBatchSize: Number(form.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(form.expiryYears) * 12),
         processTemplate: {
           sealingTemperatureC: Number(form.sealingTemperatureC),
@@ -130,7 +127,6 @@ export function ProductsPage() {
         size: sizes[0],
         sizes,
         description: editForm.description.trim(),
-        defaultBatchSize: Number(editForm.defaultBatchSize),
         shelfLifeMonths: Math.round(Number(editForm.expiryYears) * 12),
       };
       const { data } = await api.put<ApiResponse<Product>>(
@@ -193,7 +189,6 @@ export function ProductsPage() {
           : []
       ).join('\n'),
       description: product.description ?? '',
-      defaultBatchSize: String(product.defaultBatchSize ?? 10000),
       expiryYears: String(product.shelfLifeMonths / 12),
     });
     setEditError('');
@@ -312,17 +307,6 @@ export function ProductsPage() {
                   value={form.description}
                   onChange={(e) => setField('description', e.target.value)}
                   rows={2}
-                  className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-                />
-              </label>
-              <label className="text-sm font-medium">
-                Default batch size
-                <input
-                  required
-                  type="number"
-                  min={1}
-                  value={form.defaultBatchSize}
-                  onChange={(e) => setField('defaultBatchSize', e.target.value)}
                   className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
                 />
               </label>
@@ -581,17 +565,6 @@ export function ProductsPage() {
               />
             </label>
             <label className="text-sm font-medium">
-              Default batch size
-              <input
-                required
-                type="number"
-                min={1}
-                value={editForm.defaultBatchSize}
-                onChange={(e) => setEditField('defaultBatchSize', e.target.value)}
-                className="mt-1 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-              />
-            </label>
-            <label className="text-sm font-medium">
               Expiry duration (years)
               <input
                 required
@@ -656,12 +629,6 @@ export function ProductsPage() {
                 </p>
               ) : null}
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                <div>
-                  <dt className="text-xs text-muted">Default batch size</dt>
-                  <dd className="font-medium">
-                    {product.defaultBatchSize?.toLocaleString() ?? '—'}
-                  </dd>
-                </div>
                 <div>
                   <dt className="text-xs text-muted">Shelf life</dt>
                   <dd className="font-medium">
