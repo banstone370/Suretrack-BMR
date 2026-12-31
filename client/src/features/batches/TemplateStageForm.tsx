@@ -351,7 +351,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     return ETO_SECTION_RE.test(hint);
   }, [etoStockEnabled, sectionId, sectionDef]);
 
-  const sectionInstructions = resolveBmrText(String(sectionDef?.instructions ?? '').trim(), liveCtx, sectionHint);
+  const sectionInstructions = resolveBmrText(
+    String(sectionDef?.instructions ?? '').trim(),
+    liveCtx,
+    sectionHint,
+    (sectionDef as { sopSelection?: string } | undefined)?.sopSelection,
+  );
   const instructionElements = useMemo(
     () => elements.filter((el) => isSectionInstructionElement(el)),
     [elements],
@@ -800,7 +805,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               if (el.type === 'bulletList' || el.type === 'numberedList') {
                 const items = Array.isArray(p.items)
                   ? p.items
-                      .map((item: unknown) => resolveBmrText(String(item ?? ''), liveCtx, sectionHint))
+                      .map((item: unknown) => resolveBmrText(String(item ?? ''), liveCtx, sectionHint, p.sopSelection))
                       .filter(Boolean)
                   : [];
                 if (items.length === 0) return null;
@@ -819,7 +824,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                   </ul>
                 );
               }
-              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), liveCtx, sectionHint);
+              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), liveCtx, sectionHint, p.sopSelection);
               const text = raw.includes('<') ? stripHtmlToText(raw) : raw;
               if (!text.trim()) return null;
               const heading =
@@ -1005,11 +1010,11 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             <div className="grid gap-3 sm:grid-cols-2">
               {manualFields.map((el) => {
                 const p = el.props ?? {};
-                const label = resolveBmrText(String(p.label || el.type), liveCtx, sectionHint);
+                const label = resolveBmrText(String(p.label || el.type), liveCtx, sectionHint, p.sopSelection);
                 const fixedDefault = hasFixedDefault(p);
                 const rawFieldValue = fixedDefault ? p.defaultValue : fieldValue(el.id);
                 const value = fixedDefault
-                  ? resolveBmrText(String(rawFieldValue ?? ''), liveCtx, sectionHint)
+                  ? resolveBmrText(String(rawFieldValue ?? ''), liveCtx, sectionHint, p.sopSelection)
                   : rawFieldValue;
                 const type = el.type;
                 const disabled = !editable || fixedDefault;
@@ -1147,7 +1152,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                     <div>
                       <p className="text-[11px] font-bold text-[#0b4f6c]">
                         {p.title
-                          ? resolveBmrText(p.title, liveCtx, sectionHint)
+                          ? resolveBmrText(p.title, liveCtx, sectionHint, p.sopSelection)
                           : `Table - ${dataColumns.length} columns`}
                       </p>
                       {rowLocked && (

@@ -61,9 +61,9 @@ export function CreateBatchPage() {
         productId,
         batchSize: Number(batchSize),
         manufacturingDate,
-        batchNo: batchNo.trim() || undefined,
-        catalogueNo: catalogueNo.trim() || undefined,
-        size: size.trim() || undefined,
+        batchNo: batchNo.trim(),
+        catalogueNo: catalogueNo.trim(),
+        size: size.trim(),
       });
       return data.data;
     },
@@ -79,8 +79,28 @@ export function CreateBatchPage() {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!productId) {
+      setError('Product name is required');
+      return;
+    }
+    if (!catalogueNo.trim()) {
+      setError('Catalogue No. is required');
+      return;
+    }
+    if (!size.trim()) {
+      setError('Size / spec is required');
+      return;
+    }
+    if (!batchNo.trim()) {
+      setError('Batch No. is required');
+      return;
+    }
     if (!batchSize.trim() || !Number.isFinite(Number(batchSize)) || Number(batchSize) < 1) {
       setError('Batch size is required');
+      return;
+    }
+    if (!manufacturingDate) {
+      setError('Manufacturing date is required');
       return;
     }
     create.mutate();
@@ -103,7 +123,7 @@ export function CreateBatchPage() {
         className="space-y-4 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-6"
       >
         <label className="block text-sm font-medium">
-          Product Name
+          Product Name <span className="text-danger">*</span>
           <select
             value={productId}
             onChange={(e) => setProductId(e.target.value)}
@@ -120,30 +140,41 @@ export function CreateBatchPage() {
 
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="block text-sm font-medium">
-            Catalogue No.
-            <select
-              value={catalogueNo}
-              onChange={(e) => setCatalogueNo(e.target.value)}
-              required
-              className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
-            >
-              {catalogueOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            Catalogue No. <span className="text-danger">*</span>
+            {catalogueOptions.filter((c) => String(c ?? '').trim()).length > 0 ? (
+              <select
+                value={catalogueNo}
+                onChange={(e) => setCatalogueNo(e.target.value)}
+                required
+                className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              >
+                {catalogueOptions.filter((c) => String(c ?? '').trim()).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={catalogueNo}
+                onChange={(e) => setCatalogueNo(e.target.value)}
+                placeholder="Enter catalogue no."
+                maxLength={120}
+                required
+                className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
+              />
+            )}
           </label>
           <label className="block text-sm font-medium">
-            Size / spec
-            {sizeOptions.length > 0 ? (
+            Size / spec <span className="text-danger">*</span>
+            {sizeOptions.filter((s) => String(s ?? '').trim()).length > 0 ? (
               <select
                 value={size}
                 onChange={(e) => setSize(e.target.value)}
                 required
                 className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               >
-                {sizeOptions.map((s) => (
+                {sizeOptions.filter((s) => String(s ?? '').trim()).map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -155,16 +186,18 @@ export function CreateBatchPage() {
                 onChange={(e) => setSize(e.target.value)}
                 placeholder="e.g. 10X22 (gauge x length)"
                 maxLength={80}
+                required
                 className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
               />
             )}
           </label>
           <label className="block text-sm font-medium">
-            Batch No. <span className="font-normal text-muted">(optional — auto if blank)</span>
+            Batch No. <span className="text-danger">*</span>
             <input
               value={batchNo}
               onChange={(e) => setBatchNo(e.target.value)}
               placeholder="e.g. IN26091401"
+              required
               className="mt-1.5 w-full rounded-md border border-line px-3 py-2 outline-none ring-brand-800 focus:ring-2"
             />
           </label>
@@ -185,7 +218,7 @@ export function CreateBatchPage() {
             />
           </label>
           <label className="block text-sm font-medium">
-            Manufacturing Date
+            Manufacturing Date <span className="text-danger">*</span>
             <input
               type="date"
               value={manufacturingDate}

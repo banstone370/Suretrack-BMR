@@ -7,7 +7,6 @@ import { User } from '../models/User.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { BatchStatus } from '../types/enums.js';
 import { AppError, ok } from '../utils/errors.js';
-import { buildBatchNoPrefix, formatBatchNo } from '../utils/batchNo.js';
 import { verifyPassword } from '../utils/authTokens.js';
 import type { AuthUser } from '../types/express.js';
 import { streamBmrPdf } from '../pdf/bmrGenerator.js';
@@ -23,25 +22,6 @@ import * as auditController from './auditController.js';
 import { initialTemplateStages, templateWorkflow } from '../workflow/templateStages.js';
 
 const DEFAULT_SECTION_KEYS = new Set(DEFAULT_SECTION_ORDER);
-
-async function nextBatchNo(
-  productId: string,
-  catalogueNo: string,
-  manufacturingDate: Date,
-): Promise<string> {
-  const prefix = buildBatchNoPrefix(catalogueNo, manufacturingDate);
-  const existing = await Batch.find({
-    productId,
-    batchNo: new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
-  })
-    .select('batchNo')
-    .lean();
-  const maxSeq = existing.reduce((max, b) => {
-    const seq = Number(b.batchNo.slice(prefix.length));
-    return Number.isFinite(seq) ? Math.max(max, seq) : max;
-  }, 0);
-  return formatBatchNo(prefix, maxSeq + 1);
-}
 
 /** Append the batch's size/spec to the product name, with a legacy product-size fallback. */
 function nameWithSize(name: string, size?: string, legacySize?: string) {
@@ -169,6 +149,16 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       catalogueNo?: string;
     };
 
+    if (!batchNo?.trim()) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Batch number is required');
+    }
+    if (!catalogueNo?.trim()) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Catalogue number is required');
+    }
+    if (!size?.trim()) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Size / spec is required');
+    }
+
     if (!Types.ObjectId.isValid(productId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid productId');
     }
@@ -228,8 +218,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       chosenSize = product.size;
     }
 
-    const resolvedBatchNo =
-      batchNo?.trim() || (await nextBatchNo(product.id, String(chosenCatalogue), mfgDate));
+    const resolvedBatchNo = batchNo.trim();
 
     // Batch numbers only need to be unique within the same product. Different
     // products may legitimately share the same batch number.

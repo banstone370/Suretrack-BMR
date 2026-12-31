@@ -24,11 +24,18 @@ export async function createSop(req: Request, res: Response, next: NextFunction)
       effectiveDate: string;
       documentUrl?: string;
       description?: string;
+      sections?: Array<{ title?: string; content?: string }>;
       status?: 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
     };
     if (!body.sopNo?.trim() || !body.title?.trim() || !body.version?.trim()) {
       throw new AppError(400, 'VALIDATION_ERROR', 'SOP no., title and version are required');
     }
+    const sections = (Array.isArray(body.sections) ? body.sections : [])
+      .map((s) => ({
+        title: String(s?.title ?? '').trim(),
+        content: String(s?.content ?? '').trim(),
+      }))
+      .filter((s) => s.title && s.content);
     const sop = await Sop.create({
       sopNo: body.sopNo.trim().toUpperCase(),
       title: body.title.trim(),
@@ -36,6 +43,7 @@ export async function createSop(req: Request, res: Response, next: NextFunction)
       effectiveDate: new Date(body.effectiveDate || Date.now()),
       documentUrl: body.documentUrl,
       description: body.description,
+      sections,
       status: body.status ?? 'DRAFT',
       approvedBy: body.status === 'APPROVED' ? req.user!.id : undefined,
     });
@@ -65,6 +73,7 @@ export async function updateSop(req: Request, res: Response, next: NextFunction)
       effectiveDate: string;
       documentUrl: string;
       description: string;
+      sections: Array<{ title?: string; content?: string }>;
       status: 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
     }>;
 
@@ -73,6 +82,14 @@ export async function updateSop(req: Request, res: Response, next: NextFunction)
     if (body.effectiveDate) sop.effectiveDate = new Date(body.effectiveDate);
     if (body.documentUrl !== undefined) sop.documentUrl = body.documentUrl;
     if (body.description !== undefined) sop.description = body.description;
+    if (body.sections !== undefined) {
+      sop.sections = (Array.isArray(body.sections) ? body.sections : [])
+        .map((s) => ({
+          title: String(s?.title ?? '').trim(),
+          content: String(s?.content ?? '').trim(),
+        }))
+        .filter((s) => s.title && s.content);
+    }
     if (body.status) {
       sop.status = body.status;
       if (body.status === 'APPROVED') sop.approvedBy = req.user!.id as unknown as typeof sop.approvedBy;

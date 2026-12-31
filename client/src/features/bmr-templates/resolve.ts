@@ -704,22 +704,28 @@ export function resolveBmrText(
   text: unknown,
   ctx: Record<string, any> | null | undefined,
   sectionHint?: string,
+  sopSelection?: string | null,
 ): string {
   const raw = String(text ?? '');
   if (!raw) return raw;
   const context = (ctx ?? {}) as Record<string, any>;
+  const picked = String(sopSelection ?? '').trim();
   let out = raw;
   if (/\{\s*data_sop\s*\}/i.test(out)) {
-    const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
-    out = parts
-      .map((part) => {
-        if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
-        if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
-        const resolved = resolveSopFromContext(context, part, sectionHint);
-        if (!resolved) return part;
-        return part.replace(SOP_PLACEHOLDER_RE, resolved);
-      })
-      .join('');
+    if (picked) {
+      out = out.replace(SOP_PLACEHOLDER_RE, () => picked);
+    } else {
+      const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+      out = parts
+        .map((part) => {
+          if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
+          if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
+          const resolved = resolveSopFromContext(context, part, sectionHint);
+          if (!resolved) return part;
+          return part.replace(SOP_PLACEHOLDER_RE, () => resolved);
+        })
+        .join('');
+    }
   }
   return resolveEtoPlaceholders(out, context);
 }

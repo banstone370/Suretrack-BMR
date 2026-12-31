@@ -152,10 +152,10 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
                     return (
                       <p key={el.id} className="flex gap-2">
                         <span className="shrink-0 font-medium text-slate-600">
-                          {resolveBmrText(String(el.props?.label || el.type), ctx)}:
+                          {resolveBmrText(String(el.props?.label || el.type), ctx, undefined, el.props?.sopSelection)}:
                         </span>
                         <span className="text-ink">
-                          {resolveBmrText(yesNo(raw), ctx)}
+                          {resolveBmrText(yesNo(raw), ctx, undefined, el.props?.sopSelection)}
                         </span>
                       </p>
                     );

@@ -18,13 +18,13 @@ export const createUserSchema = z.object({
 /** Sterility & expiry dates are stamped when sterilization starts, not at creation. */
 export const createBatchSchema = z.object({
   productId: z.string().min(1),
-  batchNo: z.string().min(1).optional(),
+  batchNo: z.string().trim().min(1, 'Batch number is required').max(120),
   batchSize: z.number().int().positive(),
   manufacturingDate: z.string().or(z.date()),
   /** Catalogue number chosen from the product's configured options. */
-  catalogueNo: z.string().trim().max(120).optional(),
+  catalogueNo: z.string().trim().min(1, 'Catalogue number is required').max(120),
   /** Size / spec for this batch, e.g. "10X22". */
-  size: z.string().trim().max(80).optional(),
+  size: z.string().trim().min(1, 'Size / spec is required').max(80),
 });
 
 export const updateBatchDraftSchema = z.object({

@@ -1,5 +1,10 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export interface ISopSection {
+  title: string;
+  content: string;
+}
+
 export interface ISop extends Document {
   sopNo: string;
   title: string;
@@ -9,9 +14,18 @@ export interface ISop extends Document {
   status: 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
   approvedBy?: Types.ObjectId;
   description?: string;
+  sections: ISopSection[];
   createdAt: Date;
   updatedAt: Date;
 }
+
+const sopSectionSchema = new Schema<ISopSection>(
+  {
+    title: { type: String, required: true, trim: true },
+    content: { type: String, required: true, trim: true },
+  },
+  { _id: false },
+);
 
 const sopSchema = new Schema<ISop>(
   {
@@ -27,6 +41,7 @@ const sopSchema = new Schema<ISop>(
     },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     description: { type: String },
+    sections: { type: [sopSectionSchema], default: [] },
   },
   { timestamps: true },
 );

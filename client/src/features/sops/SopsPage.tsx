@@ -14,19 +14,36 @@ interface Sop {
   status: string;
   description?: string;
   documentUrl?: string;
+  sections?: Array<{ title: string; content: string }>;
+}
+
+const EMPTY_FORM = {
+  sopNo: '',
+  title: '',
+  version: '1.0',
+  effectiveDate: new Date().toISOString().slice(0, 10),
+  description: '',
+  sections: '',
+  status: 'APPROVED' as 'DRAFT' | 'APPROVED' | 'SUPERSEDED',
+};
+
+function parseSections(raw: string): Array<{ title: string; content: string }> {
+  return raw
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const idx = line.indexOf('|');
+      if (idx === -1) return { title: line.slice(0, 80), content: line };
+      return { title: line.slice(0, idx).trim(), content: line.slice(idx + 1).trim() };
+    })
+    .filter((s) => s.title && s.content);
 }
 
 export function SopsPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
-  const [form, setForm] = useState({
-    sopNo: '',
-    title: '',
-    version: '1.0',
-    effectiveDate: new Date().toISOString().slice(0, 10),
-    description: '',
-    status: 'APPROVED' as 'DRAFT' | 'APPROVED' | 'SUPERSEDED',
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
 
   const list = useQuery({
@@ -39,19 +56,16 @@ export function SopsPage() {
 
   const create = useMutation({
     mutationFn: async () => {
-      const { data } = await api.post('/sops', form);
+      const { sections, ...rest } = form;
+      const { data } = await api.post('/sops', {
+        ...rest,
+        sections: parseSections(sections),
+      });
       return data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sops'] });
-      setForm({
-        sopNo: '',
-        title: '',
-        version: '1.0',
-        effectiveDate: new Date().toISOString().slice(0, 10),
-        description: '',
-        status: 'APPROVED',
-      });
+      setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
       setError('');
     },
     onError: (err: unknown) => {
@@ -145,6 +159,16 @@ export function SopsPage() {
               rows={2}
             />
           </label>
+          <label className="text-sm font-medium sm:col-span-2">
+            SOP sections <span className="font-normal text-muted">(one per line: Section title | Content)</span>
+            <textarea
+              value={form.sections}
+              onChange={(e) => setForm((f) => ({ ...f, sections: e.target.value }))}
+              className="mt-1 w-full rounded-md border border-line px-3 py-2"
+              rows={3}
+              placeholder={'Procedure | Wipe the pouch surface with 70% IPA\nSterilization | Expose to ETO at 55°C for 4 hours'}
+            />
+          </label>
           <div className="sm:col-span-2">
             <button
               type="submit"
@@ -178,6 +202,12 @@ export function SopsPage() {
                   <div>{sop.title}</div>
                   {sop.description && (
                     <div className="text-xs text-muted">{sop.description}</div>
+                  )}
+                  {(sop.sections?.length ?? 0) > 0 && (
+                    <div className="mt-0.5 text-[11px] text-muted">
+                      {sop.sections!.length} section{sop.sections!.length === 1 ? '' : 's'}:{' '}
+                      {sop.sections!.map((s) => s.title).join(', ')}
+                    </div>
                   )}
                 </td>
                 <td className="px-5 py-3">{sop.version}</td>

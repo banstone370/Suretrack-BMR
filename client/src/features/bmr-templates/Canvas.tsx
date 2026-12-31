@@ -209,7 +209,7 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
                 </div>
                 {section.instructions && (
                   <div className="mb-2 whitespace-pre-wrap px-1 text-[10.5px] italic text-slate-500">
-                    {resolveBmrText(section.instructions, ctx, sectionHint)}
+                    {resolveBmrText(section.instructions, ctx, sectionHint, section.sopSelection)}
                   </div>
                 )}
                 <ElementList
@@ -551,7 +551,7 @@ function conditionVisible(rule: Record<string, any>, ctx: Record<string, any>): 
 function ElementBody({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<string, any>; sectionHint?: string }) {
   const p = el.props ?? {};
   const type = el.type;
-  const sop = (value: unknown) => resolveBmrText(value, ctx, sectionHint);
+  const sop = (value: unknown) => resolveBmrText(value, ctx, sectionHint, p.sopSelection);
   const style: React.CSSProperties = {
     fontFamily: p.fontFamily || undefined,
     fontSize: p.fontSize ? `${p.fontSize * 1.333}px` : undefined,
@@ -657,7 +657,7 @@ function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
   const type = el.type;
   const display = resolveField(el, ctx);
   const size = p.fontSize ?? 9.5;
-  const label = String(resolveBmrText(p.label ?? '', ctx)).trim();
+  const label = String(resolveBmrText(p.label ?? '', ctx, undefined, p.sopSelection)).trim();
   const stacked = p.layout === 'stacked' || p.layout === 'boxed';
   const widthStyle: React.CSSProperties = { width: `${Math.min(100, Math.max(10, p.width ?? 100))}%` };
   const labelEl = label && (
@@ -802,7 +802,7 @@ function TablePreview({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<st
 
   return (
     <div style={widthStyle}>
-      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{resolveBmrText(p.title, ctx, sectionHint)}</div>}
+      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{resolveBmrText(p.title, ctx, sectionHint, p.sopSelection)}</div>}
       <table
         className="w-full table-fixed border-collapse"
         style={{ fontSize: `${fontSize * 1.333}px`, color: p.color || '#14212b' }}

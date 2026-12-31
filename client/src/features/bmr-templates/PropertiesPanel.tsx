@@ -524,6 +524,12 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
         <Field label="Instructions (shown below heading)">
           <textarea className={inputCls} rows={3} value={s.instructions ?? ''} onChange={(e) => patch({ instructions: e.target.value })} />
         </Field>
+        {hasSopPlaceholder(s.instructions ?? '') && (
+          <SopSourcePicker
+            value={s.sopSelection}
+            onChange={(v) => patch({ sopSelection: v })}
+          />
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={s.hidden === true} onChange={(e) => patch({ hidden: e.target.checked })} />
@@ -750,6 +756,80 @@ function BindingInput({ value, onChange, listId, placeholder }: { value?: string
   );
 }
 
+interface SopOptionRecord {
+  _id: string;
+  sopNo: string;
+  title: string;
+  version: string;
+  status?: string;
+  description?: string;
+  sections?: Array<{ title: string; content: string }>;
+}
+
+function hasSopPlaceholder(value: unknown): boolean {
+  return /\{\s*data_sop\s*\}/i.test(String(value ?? ''));
+}
+
+function SopSourcePicker({
+  value,
+  onChange,
+  label = 'SOP source for {data_sop}',
+}: {
+  value?: string;
+  onChange: (value: string) => void;
+  label?: string;
+}) {
+  const sopsQuery = useQuery({
+    queryKey: ['sops'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<SopOptionRecord[]>>('/sops');
+      return data.data;
+    },
+    staleTime: 60 * 1000,
+  });
+  const sops = sopsQuery.data ?? [];
+  const picked = String(value ?? '');
+  const known = sops.some(
+    (sop) =>
+      picked === sop.sopNo ||
+      (sop.sections ?? []).some((section) => picked === (section.content || section.title)),
+  );
+  return (
+    <Field
+      label={label}
+      hint="Fetched from SOPs and their sections. Choose a source to replace {data_sop} in this content, or leave Auto to match the section/line context."
+    >
+      <select
+        className={inputCls}
+        value={picked}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">Auto — match from section / line context</option>
+        {sops.map((sop) => (
+          <optgroup
+            key={sop._id}
+            label={`${sop.sopNo} — ${sop.title} (v${sop.version}${sop.status ? `, ${sop.status}` : ''})`}
+          >
+            <option value={sop.sopNo}>{sop.sopNo} — {sop.title}</option>
+            {(sop.sections ?? []).map((section, idx) => {
+              const sectionValue = section.content || section.title;
+              return (
+                <option key={`${sop._id}-${idx}`} value={sectionValue}>
+                  {sop.sopNo} › {section.title}
+                </option>
+              );
+            })}
+          </optgroup>
+        ))}
+        {picked && !known && <option value={picked}>{picked}</option>}
+      </select>
+      {sopsQuery.isError && (
+        <span className="mt-1 block text-[10px] text-danger">Could not load SOPs from the server.</span>
+      )}
+    </Field>
+  );
+}
+
 function ElementProperties({ element, selectedSection, readOnly, onChangeElement, onUploadImage }: PropertiesPanelProps & { element: BmrElement }) {
   const el = element;
   const p = el.props ?? {};
@@ -810,17 +890,31 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                 ))}
               </div>
             )}
+            {hasSopPlaceholder(p.text ?? '') && (
+              <SopSourcePicker
+                value={p.sopSelection}
+                onChange={(v) => wrapPatch({ sopSelection: v })}
+              />
+            )}
           </>
         )}
         {isList && (
-          <Field label="List items (one per line)">
-            <textarea
-              className={inputCls}
-              rows={4}
-              value={Array.isArray(p.items) ? p.items.join('\n') : ''}
-              onChange={(e) => wrapPatch({ items: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean) })}
-            />
-          </Field>
+          <>
+            <Field label="List items (one per line)">
+              <textarea
+                className={inputCls}
+                rows={4}
+                value={Array.isArray(p.items) ? p.items.join('\n') : ''}
+                onChange={(e) => wrapPatch({ items: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean) })}
+              />
+            </Field>
+            {hasSopPlaceholder(Array.isArray(p.items) ? p.items.join('\n') : '') && (
+              <SopSourcePicker
+                value={p.sopSelection}
+                onChange={(v) => wrapPatch({ sopSelection: v })}
+              />
+            )}
+          </>
         )}
         {type === 'spacer' && (
           <Field label="Height (pt)">
@@ -853,6 +947,12 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
             <Field label="Data binding">
               <BindingInput value={p.binding ?? ''} onChange={(v) => wrapPatch({ binding: v })} listId={`bind-${el.id}`} />
             </Field>
+            {hasSopPlaceholder(p.label ?? '') && (
+              <SopSourcePicker
+                value={p.sopSelection}
+                onChange={(v) => wrapPatch({ sopSelection: v })}
+              />
+            )}
             {type === 'calculated' && (
               <Field label="Formula" hint="Arithmetic with {binding.path} tokens, + - * / ( ), round(), min(), max()">
                 <input className={inputCls} value={p.formula ?? ''} placeholder="{batch.batchSize} * 2" onChange={(e) => wrapPatch({ formula: e.target.value })} />
