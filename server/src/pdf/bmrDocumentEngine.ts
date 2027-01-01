@@ -33,6 +33,12 @@ import {
   resolveSignature,
   resolveTable,
 } from '../services/bmrDocument.js';
+import {
+  buildSignatureSequence,
+  normalizeSignRoles,
+  numberedSignatureLabel,
+  type SignatureSequence,
+} from '../services/bmrSignRoles.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const UPLOAD_ROOT = path.resolve(__dirname, '../../uploads');
@@ -606,6 +612,8 @@ export class BmrDocumentRenderer {
   totalPages = 0;
   /** Section title/key/instructions used to disambiguate generic SOP placeholders. */
   currentSectionHint = '';
+  /** Sequential signature occurrence numbers for the section currently rendering. */
+  currentSignatureSequence: SignatureSequence = { elements: {}, columns: {}, count: 0 };
 
   private imageCache = new Map<string, Buffer | null>();
 
@@ -1078,7 +1086,9 @@ export class BmrDocumentRenderer {
     const props = el.props ?? {};
     const type = String(el.type);
     const sig = resolveSignature(el, this.ctx, this.data);
-    const label = String(resolveBmrText(props.label ?? '', this.ctx, this.currentSectionHint, props.sopSelection)).trim() || sig.label || SIGNATURE_LABELS[type] || 'Signature';
+    const baseLabel = String(resolveBmrText(props.label ?? '', this.ctx, this.currentSectionHint, props.sopSelection)).trim() || sig.label || SIGNATURE_LABELS[type] || 'Signature';
+    const seqNo = this.currentSignatureSequence.elements[String(el.id ?? '')] ?? 0;
+    const label = numberedSignatureLabel(seqNo, baseLabel);
     const size = num(props.fontSize, 8.5);
     const digital = type === 'digitalSignature';
     const colorHex = color(props.color, '#14212b');
@@ -1552,7 +1562,13 @@ export class BmrDocumentRenderer {
         span = Math.min(mergeStart.colSpan, columns.length - i);
         spanW = widths.slice(i, i + span).reduce((s, w) => s + w, 0);
       }
-      const text = safeText(col.label ?? '');
+      const tableId = String(el.id ?? '');
+      const seqMap = this.currentSignatureSequence.columns[tableId];
+      const seqNo = seqMap
+        ? seqMap[String(col.id ?? '')] ?? seqMap[String(col.key ?? '')] ?? 0
+        : 0;
+      const baseLabel = safeText(col.label ?? '');
+      const text = seqNo ? safeText(`${seqNo}) ${baseLabel}`) : baseLabel;
       headerLines.push(text ? wrapPlain(doc, text, { font: headerFont, size: headerSize }, Math.max(10, spanW - pad * 2)) : ['']);
     }
     const headerHeight = Math.max(
@@ -2133,8 +2149,13 @@ export class BmrDocumentRenderer {
     }
     drawHeaderBlock();
     this.currentSectionHint = sectionHint;
+    this.currentSignatureSequence = buildSignatureSequence(
+      elements,
+      normalizeSignRoles(section as Record<string, unknown>),
+    );
     this.renderElements(elements, this.contentLeft, this.contentWidth);
     this.currentSectionHint = '';
+    this.currentSignatureSequence = { elements: {}, columns: {}, count: 0 };
     this.y += 6;
   }
 

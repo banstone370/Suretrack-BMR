@@ -24,7 +24,13 @@ import {
   reconcileEtoSelection,
   type ReconcileEtoResult,
 } from '../services/etoStockService.js';
-import { defaultSignRoleLabel, type SignRoleDef } from '../services/bmrSignRoles.js';
+import {
+  defaultSignRoleLabel,
+  isSignatureTableColumnDef,
+  signatureRoleForColumn,
+  signatureRoleForElement,
+  type SignRoleDef,
+} from '../services/bmrSignRoles.js';
 import { hasPermission } from '../workflow/permissions.js';
 import { verifyPassword } from '../utils/authTokens.js';
 import { AppError, ok } from '../utils/errors.js';
@@ -144,39 +150,13 @@ function sectionElements(batch: IBatch, sectionId: string): AnyEl[] {
   return out;
 }
 
-function normalizeRoleText(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
-}
-
 function roleLabelOf(section: { signRoles?: SignRoleDef[] }, roleId: string): string {
   return section.signRoles?.find((r) => r.id === roleId)?.label || defaultSignRoleLabel(roleId);
 }
 
 /** Resolve which configured sign-off role a signature element belongs to. */
 function signatureRoleOf(el: AnyEl, roles: SignRoleDef[]): string | null {
-  const explicit = String(el?.props?.signatureRole ?? '').trim().toUpperCase();
-  const label = String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
-  const norm = normalizeRoleText(label);
-  // An explicitly configured custom sign-off role whose label matches the
-  // element takes precedence over the legacy built-in signatureRole mapping.
-  if (norm) {
-    const customMatch = roles.find(
-      (r) => r.id !== 'DONE_BY' && r.id !== 'CHECKED_BY' && normalizeRoleText(r.label) === norm,
-    );
-    if (customMatch) return customMatch.id;
-  }
-  if (explicit && roles.some((r) => r.id === explicit)) return explicit;
-  if (!norm) return null;
-  const exact = roles.find((r) => normalizeRoleText(r.label) === norm);
-  if (exact) return exact.id;
-  const idMatch = roles.find((r) => normalizeRoleText(r.id.replace(/^ROLE_/, '')) === norm);
-  if (idMatch) return idMatch.id;
-  // Legacy fallback for templates saved before roles were configurable.
-  if (roles.some((r) => r.id === 'CHECKED_BY') && /check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) {
-    return 'CHECKED_BY';
-  }
-  if (roles.some((r) => r.id === 'DONE_BY') && /done/i.test(label)) return 'DONE_BY';
-  return null;
+  return signatureRoleForElement(el, roles);
 }
 
 function isAdmin(user: AuthUser) {
@@ -304,9 +284,7 @@ function normalizeTableRows(rows: unknown): Array<Record<string, any>> {
 }
 
 function isSignatureColumnDef(col: Record<string, any>, roles: SignRoleDef[]): boolean {
-  const type = String(col?.type ?? '').trim();
-  if (type === 'signature' || SIGNATURE_TYPES.has(type)) return true;
-  return columnSignatureRole(col, roles) !== null;
+  return isSignatureTableColumnDef(col, roles);
 }
 
 function rowsFromColumnMatches(props: Record<string, any>, col: Record<string, any>): boolean {
@@ -507,22 +485,7 @@ function assertRequiredEntriesComplete(batch: IBatch, sectionId: string, action:
 
 /** Match table columns whose key/label explicitly refers to one of the section's roles. */
 function columnSignatureRole(col: Record<string, any>, roles: SignRoleDef[]): string | null {
-  const text = `${String(col?.key ?? '')} ${String(col?.label ?? '')}`.toLowerCase();
-  for (const role of roles) {
-    const label = normalizeRoleText(role.label);
-    const idText = normalizeRoleText(role.id.replace(/^ROLE_/, ''));
-    const hay = normalizeRoleText(text);
-    if (label && hay.includes(label)) return role.id;
-    if (idText && hay.includes(idText)) return role.id;
-  }
-  // Legacy fallback for the two built-in roles.
-  if (roles.some((r) => r.id === 'CHECKED_BY') && /(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(text)) {
-    return 'CHECKED_BY';
-  }
-  if (roles.some((r) => r.id === 'DONE_BY') && /(^|[\s_])done[\s_]+by([\s_]|$)/.test(text)) {
-    return 'DONE_BY';
-  }
-  return null;
+  return signatureRoleForColumn(col, roles);
 }
 
 function tableSignatureColumns(batch: IBatch, sectionId: string, roles: SignRoleDef[], roleId: string) {

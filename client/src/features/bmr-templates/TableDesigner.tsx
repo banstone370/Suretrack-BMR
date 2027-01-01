@@ -5,6 +5,8 @@ import { ALIGN_OPTIONS, COLUMN_TYPES, DATA_BINDINGS, TABLE_KINDS, tableColumns, 
 interface TableDesignerProps {
   props: Record<string, any>;
   onChange: (patch: Record<string, any>) => void;
+  /** Section sign-off roles available for explicit signature column mapping. */
+  roles?: Array<{ id: string; label: string; userId?: string }>;
 }
 
 const inputCls =
@@ -73,7 +75,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-export function TableDesigner({ props, onChange }: TableDesignerProps) {
+export function TableDesigner({ props, onChange, roles = [] }: TableDesignerProps) {
   const columns: Array<Record<string, any>> = Array.isArray(props.columns) ? props.columns : [];
   const merges: Array<Record<string, any>> = Array.isArray(props.merges) ? props.merges : [];
   const formats: Array<Record<string, any>> = Array.isArray(props.conditionalFormats) ? props.conditionalFormats : [];
@@ -365,6 +367,26 @@ export function TableDesigner({ props, onChange }: TableDesignerProps) {
               </Field>
               <Field label="Row field binding">
                 <input className={inputCls} value={c.binding ?? ''} placeholder="e.g. rawMaterialName" onChange={(e) => patchColumn(i, { binding: e.target.value })} />
+              </Field>
+              <Field label="Sign-off role">
+                <select
+                  className={inputCls}
+                  value={c.signatureRole ?? ''}
+                  onChange={(e) => patchColumn(i, { signatureRole: e.target.value })}
+                >
+                  <option value="">Auto (match key/label)</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                      {roles.filter((x) => x.label.trim().toLowerCase() === r.label.trim().toLowerCase()).length > 1
+                        ? ` (${r.id})`
+                        : ''}
+                    </option>
+                  ))}
+                  {c.signatureRole && !roles.some((r) => r.id === c.signatureRole) && (
+                    <option value={c.signatureRole}>{c.signatureRole}</option>
+                  )}
+                </select>
               </Field>
             </div>
             {(c.type === 'select' || c.type === 'dropdown') && (

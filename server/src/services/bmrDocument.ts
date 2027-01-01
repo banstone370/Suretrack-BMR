@@ -391,6 +391,7 @@ function normalizeColumns(input: unknown): Array<Record<string, any>> {
       formula: asString(c.formula, 500),
       required: c.required === true,
       defaultValue: asString(c.defaultValue, 4000),
+      signatureRole: asString(c.signatureRole, 60).trim().toUpperCase(),
     };
   });
 }

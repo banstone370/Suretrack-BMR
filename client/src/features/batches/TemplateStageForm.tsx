@@ -1,13 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
-  ImageUp,
   Loader2,
-  Plus,
   RotateCcw,
   Save,
   ShieldCheck,
-  Trash2,
   UserCheck,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -17,31 +14,22 @@ import { formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchDetail, ProcessStage, UserOption } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import {
-  IMAGE_TYPES,
-  SIGNATURE_TYPES,
-  blankTableRow,
+  buildSignatureSequence,
   cleanBmrData,
   errMessage,
-  hasFixedDefault,
-  imageUrlOf,
-  isManualField,
   isManualTable,
-  isRowsFromColumnMatch,
-  isSectionInstructionElement,
-  isSignatureTableColumn,
   isTemplateAssignedRole,
-  resolveTableView,
+  roleDisplayLabel,
   roleLabelOf,
   sectionElements,
-  signatureRoleOf,
   type SignRole,
   type SnapEl,
 } from './bmrSectionUtils';
+import { BmrStageLayout } from './BmrStageLayout';
 import {
   buildBatchDataContext,
   buildEtoContext,
   resolveBmrText,
-  stripHtmlToText,
 } from '../bmr-templates/resolve';
 
 interface EtoCartridge {
@@ -86,32 +74,8 @@ interface DateBounds {
   now: Date;
 }
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
-const localDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const localTimeStr = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-const localDateTimeStr = (d: Date) => `${localDateStr(d)}T${localTimeStr(d)}`;
 const sameLocalDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-
-function dateTimeAttrs(kind: 'date' | 'time' | 'datetime', bounds: DateBounds): { min?: string; max?: string } {
-  const { lower, now } = bounds;
-  if (kind === 'date') {
-    return {
-      ...(lower ? { min: localDateStr(lower) } : {}),
-      max: localDateStr(now),
-    };
-  }
-  if (kind === 'time') {
-    return {
-      ...(lower && sameLocalDay(lower, now) ? { min: localTimeStr(lower) } : {}),
-      max: localTimeStr(now),
-    };
-  }
-  return {
-    ...(lower ? { min: localDateTimeStr(lower) } : {}),
-    max: localDateTimeStr(now),
-  };
-}
 
 function parseLocalDateOnlyClient(value: string): Date | null {
   const v = value.trim();
@@ -224,18 +188,6 @@ function userDisplay(u: UserOption | undefined): string {
   return `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
 }
 
-function cellDisplayValue(value: unknown): string {
-  if (value === undefined || value === null || value === '') return '';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  if (typeof value === 'object') {
-    const obj = value as Record<string, any>;
-    const label = obj.name ?? obj.label ?? obj.title ?? obj.value;
-    if (label !== undefined && label !== null && typeof label !== 'object') return String(label);
-    return '';
-  }
-  return String(value);
-}
-
 export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
   const { user, hasPermission } = useAuth();
   const queryClient = useQueryClient();
@@ -314,7 +266,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     roles.length >= 2 &&
     firstRoleSigned &&
     (isAdmin || roles.slice(1).some((r) => roleAssignedId(r.id) === user?.id));
-  const firstRoleLabel = firstRole ? roleLabelOf(roles, firstRole.id) : 'first signer';
+  const firstRoleLabel = firstRole ? roleDisplayLabel(roles, firstRole.id) : 'first signer';
 
   const doc = batch.bmrTemplateSnapshot?.document as
     | {
@@ -357,11 +309,11 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     sectionHint,
     (sectionDef as { sopSelection?: string } | undefined)?.sopSelection,
   );
-  const instructionElements = useMemo(
-    () => elements.filter((el) => isSectionInstructionElement(el)),
-    [elements],
+  const layoutElements = (sectionDef?.elements ?? []) as SnapEl[];
+  const signatureSeq = useMemo(
+    () => buildSignatureSequence(layoutElements, roles),
+    [layoutElements, roles],
   );
-  const manualFields = useMemo(() => elements.filter(isManualField), [elements]);
   const manualTables = useMemo(() => elements.filter(isManualTable), [elements]);
   const dateBounds = useMemo<DateBounds>(() => {
     const stages = batch.processStages ?? [];
@@ -384,8 +336,6 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     }
     return { lower, now: new Date() };
   }, [batch.processStages, batch.manufacturingDate, sectionId]);
-  const imageElements = useMemo(() => elements.filter((el) => IMAGE_TYPES.has(el.type)), [elements]);
-  const signatureElements = useMemo(() => elements.filter((el) => SIGNATURE_TYPES.has(el.type)), [elements]);
 
   const usersQuery = useQuery({
     queryKey: ['users', 'options'],
@@ -523,18 +473,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     },
   });
 
-  const fieldValue = (id: string) => data[id];
   const setField = (id: string, value: unknown) => setData((prev) => ({ ...prev, [id]: value }));
-  const setRowCell = (
-    tableId: string,
-    rows: Array<Record<string, any>>,
-    rowIdx: number,
-    key: string,
-    value: unknown,
-  ) => {
-    const next = rows.map((r, i) => (i === rowIdx ? { ...r, [key]: value } : r));
-    setField(tableId, next);
-  };
 
   const canSignRole = (roleId: string): boolean => {
     if (locked || !isCurrentStage || isComplete || !roles.some((r) => r.id === roleId)) return false;
@@ -632,7 +571,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
             <p className="mt-0.5 text-[11px] text-muted">
               Required for this section:{' '}
               <span className="font-semibold text-slate-700">
-                {roles.map((r) => roleLabelOf(roles, r.id)).join(' → ')}
+                {roles.map((r) => roleDisplayLabel(roles, r.id)).join(' → ')}
               </span>
               .{' '}
               {roles.length > 1
@@ -664,14 +603,14 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {roles.map((role, roleIndex) => {
-            const label = roleLabelOf(roles, role.id);
+            const label = roleDisplayLabel(roles, role.id);
             const sig = roleSig(role.id);
             const assignedId = roleAssignedId(role.id);
             const assignedUser = userMap.get(assignedId);
             const templateAssigned = isTemplateAssignedRole(role);
             const waitingForPrevious =
               roleIndex > 0 && !roles.slice(0, roleIndex).every((r) => Boolean(roleSig(r.id)?.name));
-            const previousLabel = roleIndex > 0 ? roleLabelOf(roles, roles[roleIndex - 1].id) : '';
+            const previousLabel = roleIndex > 0 ? roleDisplayLabel(roles, roles[roleIndex - 1].id) : '';
             return (
               <div key={role.id} className="space-y-2 rounded-xl border border-line bg-surface/40 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -792,57 +731,6 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           </div>
         </div>
 
-        {(sectionInstructions || instructionElements.length > 0) && (
-          <div className="mt-3 space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-sky-800">Section instructions</p>
-            {sectionInstructions && (
-              <p className="whitespace-pre-wrap text-[11px] leading-5 text-slate-700">{sectionInstructions}</p>
-            )}
-            {instructionElements.map((el, idx) => {
-              const p = el.props ?? {};
-              const alignClass =
-                p.align === 'center' ? 'text-center' : p.align === 'right' ? 'text-right' : '';
-              if (el.type === 'bulletList' || el.type === 'numberedList') {
-                const items = Array.isArray(p.items)
-                  ? p.items
-                      .map((item: unknown) => resolveBmrText(String(item ?? ''), liveCtx, sectionHint, p.sopSelection))
-                      .filter(Boolean)
-                  : [];
-                if (items.length === 0) return null;
-                const listClass = `space-y-0.5 pl-5 text-[11px] leading-5 text-slate-700 ${alignClass}`;
-                return el.type === 'numberedList' ? (
-                  <ol key={`${el.id}-${idx}`} className={`list-decimal ${listClass}`}>
-                    {items.map((item: string, i: number) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ol>
-                ) : (
-                  <ul key={`${el.id}-${idx}`} className={`list-disc ${listClass}`}>
-                    {items.map((item: string, i: number) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ul>
-                );
-              }
-              const raw = resolveBmrText(String(p.text ?? p.html ?? ''), liveCtx, sectionHint, p.sopSelection);
-              const text = raw.includes('<') ? stripHtmlToText(raw) : raw;
-              if (!text.trim()) return null;
-              const heading =
-                el.type === 'heading' || el.type === 'subheading' || p.bold === true;
-              return (
-                <p
-                  key={`${el.id}-${idx}`}
-                  className={`whitespace-pre-wrap text-[11px] leading-5 ${
-                    heading ? 'font-semibold text-slate-800' : 'text-slate-700'
-                  } ${p.underline ? 'underline' : ''} ${alignClass}`}
-                >
-                  {text}
-                </p>
-              );
-            })}
-          </div>
-        )}
-
         {etoApplicable && (
           <div className="mt-3 space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -909,468 +797,35 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           </div>
         )}
 
-        {manualFields.length === 0 && manualTables.length === 0 && imageElements.length === 0 && (
+        {sectionInstructions && (
+          <div className="mt-3 whitespace-pre-wrap rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2.5 text-[11px] italic leading-5 text-slate-700">
+            {sectionInstructions}
+          </div>
+        )}
+
+        {layoutElements.length === 0 ? (
           <p className="mt-3 rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-muted">
-            This section has no manual fields, tables or images. Its content is populated automatically from batch data.
+            This section has no content elements. Its data is populated automatically from batch records.
           </p>
-        )}
-
-        {imageElements.length > 0 && (
-          <div className="mt-4 space-y-3">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Section images</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {imageElements.map((el) => {
-                const p = el.props ?? {};
-                const url = imageUrlOf(el, data);
-                const uploaded = data[el.id] && typeof data[el.id] === 'object' ? data[el.id] : undefined;
-                const isUploading = upload.isPending && upload.variables?.elementId === el.id;
-                const requiredImage = p.required === true;
-                return (
-                  <div
-                    key={el.id}
-                    className={`space-y-2 rounded-xl border bg-surface/40 p-3 ${
-                      requiredImage && !url ? 'border-rose-300' : 'border-line'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
-                        {String(p.label || p.alt || p.placeholder || el.type)}
-                        {requiredImage ? <span className="text-rose-600"> *</span> : null}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-end gap-1">
-                        {requiredImage && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              url
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {url ? 'Required · added' : 'Required'}
-                          </span>
-                        )}
-                        {uploaded && (
-                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                            Uploaded
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex min-h-[110px] items-center justify-center overflow-hidden rounded-lg border border-dashed border-line bg-white p-2">
-                      {url ? (
-                        <img src={url} alt={String(p.label || 'Section image')} className="max-h-48 object-contain" />
-                      ) : (
-                        <span className={`text-[11px] ${requiredImage ? 'font-medium text-rose-600' : 'text-muted'}`}>
-                          {requiredImage ? 'Required image not uploaded' : 'No image uploaded'}
-                        </span>
-                      )}
-                    </div>
-                    {requiredImage && !url && (
-                      <p className="text-[10px] font-medium text-rose-600">
-                        This image is mandatory. Upload it before signing or completing this section.
-                      </p>
-                    )}
-                    {uploaded && (
-                      <p className="text-[10px] text-muted">
-                        {String(uploaded.originalName ?? 'Image')}
-                        {uploaded.uploadedByName ? ` | Uploaded by ${String(uploaded.uploadedByName)}` : ''}
-                        {uploaded.uploadedAt ? ` | ${formatDate(String(uploaded.uploadedAt))}` : ''}
-                      </p>
-                    )}
-                    {editable ? (
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-surface">
-                        {isUploading ? <Loader2 size={12} className="animate-spin" /> : <ImageUp size={12} />}
-                        {isUploading ? 'Uploading...' : uploaded ? 'Replace image' : 'Upload image'}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg"
-                          className="hidden"
-                          disabled={isUploading}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            if (!file) return;
-                            setMsg('');
-                            setErr('');
-                            upload.mutate({ elementId: el.id, file });
-                          }}
-                        />
-                      </label>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {manualFields.length > 0 && (
+        ) : (
           <div className="mt-4">
-            <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">Fields</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {manualFields.map((el) => {
-                const p = el.props ?? {};
-                const label = resolveBmrText(String(p.label || el.type), liveCtx, sectionHint, p.sopSelection);
-                const fixedDefault = hasFixedDefault(p);
-                const rawFieldValue = fixedDefault ? p.defaultValue : fieldValue(el.id);
-                const value = fixedDefault
-                  ? resolveBmrText(String(rawFieldValue ?? ''), liveCtx, sectionHint, p.sopSelection)
-                  : rawFieldValue;
-                const type = el.type;
-                const disabled = !editable || fixedDefault;
-                let input: React.ReactNode;
-                if (type === 'checkbox') {
-                  input = (
-                    <label className="flex items-center gap-2 text-xs text-slate-700">
-                      <input
-                        type="checkbox"
-                        disabled={disabled}
-                        checked={value === true || value === 'true' || value === 'Yes'}
-                        onChange={(e) => setField(el.id, e.target.checked)}
-                        className="h-3.5 w-3.5 accent-[#0b4f6c]"
-                      />
-                      {value === true || value === 'true' || value === 'Yes' ? 'Yes' : 'No'}
-                    </label>
-                  );
-                } else if (type === 'textarea') {
-                  input = (
-                    <textarea
-                      rows={Math.min(6, Math.max(2, Number(p.rows) || 3))}
-                      disabled={disabled}
-                      className={inputCls}
-                      value={value ?? ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    />
-                  );
-                } else if (type === 'select' || type === 'radio') {
-                  const options: string[] = Array.isArray(p.options) ? p.options.map(String) : [];
-                  input = (
-                    <select
-                      disabled={disabled}
-                      className={inputCls}
-                      value={value ?? ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    >
-                      <option value="">-- Select --</option>
-                      {options.map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  );
-                } else if (type === 'yesno') {
-                  input = (
-                    <select
-                      disabled={disabled}
-                      className={inputCls}
-                      value={value ?? ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    >
-                      <option value="">-- Select --</option>
-                      <option value="Yes">Yes</option>
-                      <option value="No">No</option>
-                    </select>
-                  );
-                } else if (type === 'passfail') {
-                  input = (
-                    <select
-                      disabled={disabled}
-                      className={inputCls}
-                      value={value ?? ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    >
-                      <option value="">-- Select --</option>
-                      <option value="PASS">PASS</option>
-                      <option value="FAIL">FAIL</option>
-                    </select>
-                  );
-                } else if (type === 'date' || type === 'time' || type === 'datetime') {
-                  const attrs = dateTimeAttrs(type, dateBounds);
-                  input = (
-                    <input
-                      type={type === 'date' ? 'date' : type === 'time' ? 'time' : 'datetime-local'}
-                      min={attrs.min}
-                      max={attrs.max}
-                      disabled={disabled}
-                      className={inputCls}
-                      value={typeof value === 'string' ? value : ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    />
-                  );
-                } else {
-                  input = (
-                    <input
-                      type={type === 'number' || type === 'decimal' ? 'number' : 'text'}
-                      step={type === 'decimal' ? 'any' : undefined}
-                      disabled={disabled}
-                      className={inputCls}
-                      value={value ?? ''}
-                      onChange={(e) => setField(el.id, e.target.value)}
-                    />
-                  );
-                }
-                return (
-                  <label key={el.id} className="block space-y-1">
-                    <span className="block text-[10.5px] font-medium text-slate-600">
-                      {label}
-                      {p.required === true && !fixedDefault ? <span className="text-rose-600"> *</span> : null}
-                      {fixedDefault ? (
-                        <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500">
-                          Template (locked)
-                        </span>
-                      ) : null}
-                    </span>
-                    {input}
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {manualTables.length > 0 && (
-          <div className="mt-4 space-y-3">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Tables</h3>
-            {manualTables.map((table) => {
-              const p = table.props ?? {};
-              const view = resolveTableView(table, data[table.id], liveCtx);
-              const templateView = resolveTableView(table, undefined, liveCtx);
-              const rows = view.rows;
-              const dataColumns = view.dataColumns;
-              const rowsFromColumn = String(p.rowsFromColumn ?? '').trim();
-              const rowLocked = p.lockRows === true || Boolean(rowsFromColumn);
-              const canChangeRows = editable && !rowLocked;
-              const setRows = (next: Array<Record<string, any>>) => setField(table.id, next);
-              const findColumnDef = (c: { id?: string; key?: string }) =>
-                (Array.isArray(p.columns) ? (p.columns as Array<Record<string, any>>) : []).find(
-                  (pc) => String(pc.key) === String(c.key) || String(pc.id) === String(c.id),
-                );
-              return (
-                <div key={table.id} className="overflow-hidden rounded-lg border border-line">
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#eef2f5] px-3 py-1.5">
-                    <div>
-                      <p className="text-[11px] font-bold text-[#0b4f6c]">
-                        {p.title
-                          ? resolveBmrText(p.title, liveCtx, sectionHint, p.sopSelection)
-                          : `Table - ${dataColumns.length} columns`}
-                      </p>
-                      {rowLocked && (
-                        <p className="text-[10px] text-muted">
-                          Row count is locked{p.rowsFromColumn ? ` (rows generated from ${String(p.rowsFromColumn)})` : ''}.
-                        </p>
-                      )}
-                    </div>
-                    {canChangeRows && (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setRows([...rows, blankTableRow(dataColumns)])}
-                          className="inline-flex items-center gap-1 rounded border border-line bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-surface"
-                        >
-                          <Plus size={10} /> Add row
-                        </button>
-                        <button
-                          type="button"
-                          disabled={rows.length <= 1}
-                          onClick={() => setRows(rows.slice(0, -1))}
-                          className="inline-flex items-center gap-1 rounded border border-line bg-white px-1.5 py-0.5 text-[10px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-40"
-                        >
-                          <Trash2 size={10} /> Remove last
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[540px] border-collapse text-[11px]">
-                      <thead>
-                        <tr className="bg-surface/70 text-left text-[10px] uppercase tracking-wide text-slate-500">
-                          {view.columns.map((c) => {
-                            if (c.isRowNumber) {
-                              return (
-                                <th
-                                  key="__rownum"
-                                  style={{ width: `${c.width}%` }}
-                                  className="border-b border-line px-2 py-1.5 text-center font-semibold"
-                                >
-                                  {c.label}
-                                </th>
-                              );
-                            }
-                            const columnDef = findColumnDef({ id: c.id, key: c.key });
-                            const columnMeta = {
-                              ...(columnDef ?? {}),
-                              id: columnDef?.id ?? c.id,
-                              key: c.key,
-                              label: columnDef?.label ?? c.label,
-                              type: columnDef?.type ?? c.type,
-                            };
-                            const autoFilled = isSignatureTableColumn(columnMeta, roles);
-                            const fixedColumn =
-                              hasFixedDefault(columnDef) || isRowsFromColumnMatch(p, columnMeta);
-                            return (
-                              <th
-                                key={c.id}
-                                style={{ width: `${c.width}%` }}
-                                className="border-b border-line px-2 py-1.5 font-semibold"
-                              >
-                                {c.label}
-                                {columnDef?.required === true && !autoFilled && !fixedColumn ? (
-                                  <span className="text-rose-600"> *</span>
-                                ) : null}
-                              </th>
-                            );
-                          })}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row, ri) => (
-                          <tr key={ri} className="border-b border-line last:border-b-0">
-                            {view.columns.map((c) => {
-                              if (c.isRowNumber) {
-                                const number = ri + 1 + (Number(p.rowNumberStart) || 0);
-                                return (
-                                  <td key="__rownum" className="px-2 py-1 text-center text-[10.5px] text-muted">
-                                    {formatRn(number, String(p.rowNumberFormat || 'plain'))}
-                                  </td>
-                                );
-                              }
-                              const key = c.key;
-                              const val = row?.[key];
-                              const ctype = c.type;
-                              const options: string[] = Array.isArray(c.options) ? c.options.map(String) : [];
-                              const columnDef = findColumnDef({ id: c.id, key });
-                              const columnMeta = {
-                                ...(columnDef ?? {}),
-                                id: columnDef?.id ?? c.id,
-                                key,
-                                label: columnDef?.label ?? c.label,
-                                type: columnDef?.type ?? c.type,
-                              };
-                              const autoFilled = isSignatureTableColumn(columnMeta, roles);
-                              const generatedColumn = isRowsFromColumnMatch(p, columnMeta);
-                              const fixedColumn =
-                                generatedColumn || hasFixedDefault(columnDef);
-                              const isFilledSignature =
-                                val && typeof val === 'object' && ('name' in val || 'signedAt' in val);
-                              if (autoFilled || isFilledSignature) {
-                                return (
-                                  <td key={c.id} className="px-1.5 py-1 align-middle">
-                                    {isFilledSignature ? (
-                                      <span
-                                        title={
-                                          val.designation
-                                            ? `${String(val.name)} - ${String(val.designation)}`
-                                            : String(val.name ?? 'Signed')
-                                        }
-                                        className="block rounded bg-emerald-50/70 px-1.5 py-1 text-[10.5px] font-medium leading-4 text-emerald-900"
-                                      >
-                                        {String(val.name ?? '')}
-                                        {val.signedAt ? (
-                                          <span className="block text-[9px] font-normal text-emerald-700">
-                                            {formatDate(String(val.signedAt))}
-                                          </span>
-                                        ) : null}
-                                      </span>
-                                    ) : (
-                                      <span
-                                        title="Auto-filled when the assigned role signs off"
-                                        className="block px-1.5 py-1 text-[10px] text-muted"
-                                      >
-                                        —
-                                      </span>
-                                    )}
-                                  </td>
-                                );
-                              }
-                              if (fixedColumn) {
-                                const lockedValue = generatedColumn
-                                  ? templateView.rows[ri]?.[key] ?? val ?? ''
-                                  : columnDef?.defaultValue ?? '';
-                                return (
-                                  <td key={c.id} className="px-1.5 py-1 align-middle">
-                                    <span
-                                      title="Pre-filled by the BMR template and locked in batch filling"
-                                      className="block min-h-[1.35rem] whitespace-pre-wrap rounded bg-slate-50 px-1.5 py-1 text-[10.5px] text-slate-600"
-                                    >
-                                      {resolveBmrText(cellDisplayValue(lockedValue), liveCtx, sectionHint) || '—'}
-                                    </span>
-                                  </td>
-                                );
-                              }
-                              return (
-                                <td key={c.id} className="px-1.5 py-1 align-middle">
-                                  {ctype === 'checkbox' ? (
-                                    <input
-                                      type="checkbox"
-                                      disabled={!editable}
-                                      checked={val === true || val === 'true' || val === 'Yes'}
-                                      onChange={(e) => setRowCell(table.id, rows, ri, key, e.target.checked)}
-                                      className="h-3.5 w-3.5 accent-[#0b4f6c]"
-                                    />
-                                  ) : ctype === 'select' || ctype === 'dropdown' ? (
-                                    <select
-                                      disabled={!editable}
-                                      className={inputCls}
-                                      value={val ?? ''}
-                                      onChange={(e) => setRowCell(table.id, rows, ri, key, e.target.value)}
-                                    >
-                                      <option value="">--</option>
-                                      {options.map((o) => (
-                                        <option key={o} value={o}>
-                                          {o}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  ) : ctype === 'textarea' ? (
-                                    <textarea
-                                      rows={2}
-                                      disabled={!editable}
-                                      className={inputCls}
-                                      value={val ?? ''}
-                                      onChange={(e) => setRowCell(table.id, rows, ri, key, e.target.value)}
-                                    />
-                                  ) : (
-                                    <input
-                                      type={
-                                        ctype === 'date'
-                                          ? 'date'
-                                          : ctype === 'time'
-                                            ? 'time'
-                                            : ctype === 'datetime'
-                                              ? 'datetime-local'
-                                              : ctype === 'number' || ctype === 'decimal'
-                                                ? 'number'
-                                                : 'text'
-                                      }
-                                      step={ctype === 'decimal' ? 'any' : undefined}
-                                      min={
-                                        ctype === 'date' || ctype === 'time' || ctype === 'datetime'
-                                          ? dateTimeAttrs(ctype, dateBounds).min
-                                          : undefined
-                                      }
-                                      max={
-                                        ctype === 'date' || ctype === 'time' || ctype === 'datetime'
-                                          ? dateTimeAttrs(ctype, dateBounds).max
-                                          : undefined
-                                      }
-                                      disabled={!editable}
-                                      className={inputCls}
-                                      value={val ?? ''}
-                                      onChange={(e) => setRowCell(table.id, rows, ri, key, e.target.value)}
-                                    />
-                                  )}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              );
-            })}
+            <BmrStageLayout
+              elements={layoutElements}
+              ctx={liveCtx}
+              sectionHint={sectionHint}
+              data={data}
+              roles={roles}
+              signatureSeq={signatureSeq}
+              editable={editable}
+              dateBounds={dateBounds}
+              setField={setField}
+              onUploadImage={(el, file) => {
+                setMsg('');
+                setErr('');
+                upload.mutate({ elementId: el.id, file });
+              }}
+              uploadingElementId={upload.isPending ? upload.variables?.elementId : undefined}
+            />
           </div>
         )}
 
@@ -1399,33 +854,19 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
           </div>
         )}
 
-        {signatureElements.length > 0 && (
-          <p className="mt-3 text-[10px] text-muted">
-            Signature boxes in this section:{' '}
-            {signatureElements
-              .map((el) => {
-                const roleId = signatureRoleOf(el, roles);
-                return `${String(el.props?.label || 'Signature')} (${
-                  roleId ? roleLabelOf(roles, roleId) : 'Unmapped role'
-                })`;
-              })
-              .join(', ')}
-          </p>
-        )}
-
         {msg && <p className="mt-3 text-xs text-emerald-700">{msg}</p>}
         {err && <p className="mt-3 text-xs text-rose-600">{err}</p>}
       </section>
 
       <ElectronicSignature
         open={signRole !== null}
-        title={signRole ? `Sign as ${roleLabelOf(roles, signRole)}` : 'Sign section'}
+        title={signRole ? `Sign as ${roleDisplayLabel(roles, signRole)}` : 'Sign section'}
         statement={
           signRole
-            ? `I confirm that I have reviewed and signed section "${stage.title}" as ${roleLabelOf(roles, signRole)} and its entries are accurate.`
+            ? `I confirm that I have reviewed and signed section "${stage.title}" as ${roleDisplayLabel(roles, signRole)} and its entries are accurate.`
             : ''
         }
-        confirmLabel={signRole ? `Sign as ${roleLabelOf(roles, signRole)}` : 'Sign'}
+        confirmLabel={signRole ? `Sign as ${roleDisplayLabel(roles, signRole)}` : 'Sign'}
         onClose={() => setSignRole(null)}
         onConfirm={async ({ password, statement }) => {
           if (!signRole) return;
@@ -1438,11 +879,5 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
       />
     </div>
   );
-}
-
-function formatRn(value: number, format: string): string {
-  if (format === 'paddedDot') return `${String(value).padStart(2, '0')}.`;
-  if (format === 'padded') return String(value).padStart(2, '0');
-  return String(value);
 }
 

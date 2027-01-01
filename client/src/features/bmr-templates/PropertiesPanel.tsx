@@ -1,4 +1,4 @@
-import { ChevronDown, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, Copy, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api } from '../../lib/api';
@@ -479,6 +479,22 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
     [next[index], next[target]] = [next[target], next[index]];
     patchRoles(next);
   };
+  const duplicateRole = (index: number) => {
+    if (roles.length >= 12) return;
+    const source = roles[index];
+    const used = new Set(roles.map((r) => r.id));
+    const base = source.id.replace(/_\d+$/, '') || 'CUSTOM_ROLE';
+    let n = 2;
+    let id = `${base}_${n}`;
+    while (used.has(id)) {
+      n += 1;
+      id = `${base}_${n}`;
+    }
+    const copy: BmrSignRole = { id, label: source.label, userId: '' };
+    const next = [...roles.slice(0, index + 1), copy, ...roles.slice(index + 1)];
+    patchRoles(next);
+  };
+
   const userOptionLabel = (u: UserOption) =>
     `${u.name} (${u.employeeId}${u.role ? ` - ${u.role.replace(/_/g, ' ')}` : ''})`;
   const presetIds = new Set(SIGN_ROLE_PRESETS.map((r) => r.id));
@@ -592,7 +608,10 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
                         disabled={(selected && roles.length <= 1) || (!selected && roles.length >= 12)}
                         onChange={() => toggleRequiredRole(option)}
                       />
-                      <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {option.label}
+                        {!isPreset ? ` (${option.id})` : ''}
+                      </span>
                       {!isPreset ? (
                         <span className="text-[9px] uppercase tracking-wide text-muted">Custom</span>
                       ) : null}
@@ -608,6 +627,7 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
             <div key={role.id} className="space-y-1.5 rounded-lg border border-line bg-surface/40 p-2">
               <div className="flex items-center gap-1.5">
                 <span className="w-4 shrink-0 text-center text-[10px] font-semibold text-muted">{index + 1}</span>
+                <span className="sr-only">{role.id}</span>
                 <input
                   className={inputCls}
                   value={role.label}
@@ -617,6 +637,15 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
                     patchRoles(next);
                   }}
                 />
+                <button
+                  type="button"
+                  title="Duplicate role"
+                  disabled={roles.length >= 12}
+                  onClick={() => duplicateRole(index)}
+                  className="rounded border border-line bg-white p-1 text-slate-500 hover:bg-surface disabled:opacity-30"
+                >
+                  <Copy size={11} />
+                </button>
                 <button
                   type="button"
                   title="Move up"
@@ -1021,7 +1050,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
               Design the table below. Use the canvas to preview sample/auto data. Fill table rows inside each batch
               process stage; enable the auto Sr. No. column or generate rows from a column as needed.
             </div>
-            <TableDesigner props={p} onChange={(patch) => wrapPatch(patch)} />
+            <TableDesigner props={p} onChange={(patch) => wrapPatch(patch)} roles={sectionRoles} />
           </div>
         )}
 
@@ -1211,6 +1240,9 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                   {sectionRoles.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
+                      {sectionRoles.filter((x) => x.label.trim().toLowerCase() === r.label.trim().toLowerCase()).length > 1
+                        ? ` (${r.id})`
+                        : ''}
                     </option>
                   ))}
                   {p.signatureRole && !sectionRoles.some((r) => r.id === p.signatureRole) && (

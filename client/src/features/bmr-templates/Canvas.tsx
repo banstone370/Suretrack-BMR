@@ -20,6 +20,12 @@ import {
   stripHtmlToText,
 } from './resolve';
 import type { BmrDocument, BmrElement } from './types';
+import {
+  buildSignatureSequence,
+  numberedSignatureLabel,
+  rolesForSection,
+  type SignatureSequence,
+} from '../batches/bmrSectionUtils';
 
 export interface DropTarget {
   sectionId: string;
@@ -177,6 +183,10 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
         {doc.sections.map((section, si) => {
           const sectionSelected = selectedSectionId === section.id && !selectedId;
           const sectionHint = [section.title, section.key, section.instructions].filter(Boolean).join(' ');
+          const signatureSeq = buildSignatureSequence(
+            section.elements as unknown as Array<{ id: string; type: string; props?: Record<string, any> }>,
+            rolesForSection(section as any),
+          );
           return (
             <div key={section.id} className={section.hidden ? 'opacity-40' : ''}>
               {section.pageBreakBefore && (
@@ -217,6 +227,7 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
                   parentSectionId={section.id}
                   ctx={ctx}
                   sectionHint={sectionHint}
+                  signatureSeq={signatureSeq}
                   selectedId={selectedId}
                   readOnly={readOnly}
                   actions={actions}
@@ -285,12 +296,13 @@ interface ElementListProps {
   containerId?: string;
   ctx: Record<string, any>;
   sectionHint?: string;
+  signatureSeq?: SignatureSequence;
   selectedId: string | null;
   readOnly?: boolean;
   actions: CanvasActions;
 }
 
-function ElementList({ elements, parentSectionId, containerId, ctx, sectionHint, selectedId, readOnly, actions }: ElementListProps) {
+function ElementList({ elements, parentSectionId, containerId, ctx, sectionHint, signatureSeq, selectedId, readOnly, actions }: ElementListProps) {
   return (
     <div
       className="space-y-1.5"
@@ -316,6 +328,7 @@ function ElementList({ elements, parentSectionId, containerId, ctx, sectionHint,
           containerId={containerId}
           ctx={ctx}
           sectionHint={sectionHint}
+          signatureSeq={signatureSeq}
           selectedId={selectedId}
           readOnly={readOnly}
           actions={actions}
@@ -348,12 +361,13 @@ interface CanvasElementProps {
   containerId?: string;
   ctx: Record<string, any>;
   sectionHint?: string;
+  signatureSeq?: SignatureSequence;
   selectedId: string | null;
   readOnly?: boolean;
   actions: CanvasActions;
 }
 
-function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, selectedId, readOnly, actions }: CanvasElementProps) {
+function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, signatureSeq, selectedId, readOnly, actions }: CanvasElementProps) {
   const props = el.props ?? {};
   if (props.visibleWhen?.field) {
     const visible = conditionVisible(props.visibleWhen, ctx);
@@ -399,7 +413,9 @@ function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, selectedI
         actions.onDropPayload(payload, { sectionId, containerId, anchorId: el.id, position });
       }}
     >
-      {el.type !== 'columns' && el.type !== 'container' && <ElementBody el={el} ctx={ctx} sectionHint={sectionHint} />}
+      {el.type !== 'columns' && el.type !== 'container' && (
+        <ElementBody el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />
+      )}
       {el.type === 'columns' && (
         <div className="flex" style={{ gap: props.gap ?? 8 }}>
           {(el.columns ?? []).map((col, ci) => (
@@ -426,6 +442,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, selectedI
                 containerId={col.id}
                 ctx={ctx}
                 sectionHint={sectionHint}
+                signatureSeq={signatureSeq}
                 selectedId={selectedId}
                 readOnly={readOnly}
                 actions={actions}
@@ -464,6 +481,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, selectedI
             containerId={el.id}
             ctx={ctx}
             sectionHint={sectionHint}
+            signatureSeq={signatureSeq}
             selectedId={selectedId}
             readOnly={readOnly}
             actions={actions}
@@ -548,7 +566,17 @@ function conditionVisible(rule: Record<string, any>, ctx: Record<string, any>): 
   }
 }
 
-function ElementBody({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<string, any>; sectionHint?: string }) {
+function ElementBody({
+  el,
+  ctx,
+  sectionHint,
+  signatureSeq,
+}: {
+  el: BmrElement;
+  ctx: Record<string, any>;
+  sectionHint?: string;
+  signatureSeq?: SignatureSequence;
+}) {
   const p = el.props ?? {};
   const type = el.type;
   const sop = (value: unknown) => resolveBmrText(value, ctx, sectionHint, p.sopSelection);
@@ -624,7 +652,7 @@ function ElementBody({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<str
     case 'spacer':
       return <div style={{ height: p.height ?? 14 }} />;
     case 'table':
-      return <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} />;
+      return <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
     case 'image':
     case 'imageCaption':
     case 'productLabel':
@@ -647,7 +675,7 @@ function ElementBody({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<str
       );
     default:
       if (FIELD_TYPES.has(type)) return <FieldPreview el={el} ctx={ctx} />;
-      if (SIGNATURE_TYPES.has(type)) return <SignaturePreview el={el} ctx={ctx} />;
+      if (SIGNATURE_TYPES.has(type)) return <SignaturePreview el={el} ctx={ctx} signatureSeq={signatureSeq} />;
       return <div className="text-[11px] text-slate-400">[{type}]</div>;
   }
 }
@@ -785,7 +813,17 @@ function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
   );
 }
 
-function TablePreview({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<string, any>; sectionHint?: string }) {
+function TablePreview({
+  el,
+  ctx,
+  sectionHint,
+  signatureSeq,
+}: {
+  el: BmrElement;
+  ctx: Record<string, any>;
+  sectionHint?: string;
+  signatureSeq?: SignatureSequence;
+}) {
   const p = el.props ?? {};
   const resolved = resolveTable(el, ctx);
   if (resolved.columns.length === 0) {
@@ -817,6 +855,9 @@ function TablePreview({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<st
             {resolved.columns.map((c, i) => {
               if (headerMerged.has(i)) return null;
               const merge = resolved.headerMerges.find((m) => m.col === i);
+              const seqMap = signatureSeq?.columns[String(el.id)] ?? {};
+              const seqNo = c.isRowNumber ? 0 : seqMap[c.id] ?? seqMap[c.key] ?? 0;
+              const headerLabel = numberedSignatureLabel(seqNo, c.label);
               return (
                 <th
                   key={c.id}
@@ -832,7 +873,7 @@ function TablePreview({ el, ctx, sectionHint }: { el: BmrElement; ctx: Record<st
                     textAlign: (c.align as React.CSSProperties['textAlign']) || 'left',
                   }}
                 >
-                  {c.label}
+                  {headerLabel}
                 </th>
               );
             })}
@@ -1037,11 +1078,20 @@ const SIG_DEFAULT_LABELS: Record<string, string> = {
   digitalSignature: 'Digital Signature',
 };
 
-function SignaturePreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) {
+function SignaturePreview({
+  el,
+  ctx,
+  signatureSeq,
+}: {
+  el: BmrElement;
+  ctx: Record<string, any>;
+  signatureSeq?: SignatureSequence;
+}) {
   const p = el.props ?? {};
   const sig = resolveSignature(el, ctx);
   const compact = el.type === 'designation' || el.type === 'approvalDate';
-  const label = String(p.label || '').trim() || sig.label || SIG_DEFAULT_LABELS[el.type] || 'Signature';
+  const baseLabel = String(p.label || '').trim() || sig.label || SIG_DEFAULT_LABELS[el.type] || 'Signature';
+  const label = compact ? baseLabel : numberedSignatureLabel(signatureSeq?.elements[el.id], baseLabel);
   const width = `${Math.min(100, Math.max(15, p.width ?? 100))}%`;
   if (compact) {
     const value = el.type === 'designation' ? sig.designation || sig.name : sig.signedAt;
