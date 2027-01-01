@@ -24,6 +24,8 @@ import './types/express.js';
 
 export function createApp() {
   const app = express();
+  // Railway terminates TLS and forwards client IP via X-Forwarded-For.
+  app.set('trust proxy', 1);
 
   app.use(
     cors({
