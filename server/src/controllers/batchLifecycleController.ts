@@ -41,7 +41,7 @@ const NON_HOLDABLE: BatchStatus[] = [
 
 export async function holdBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    if (!hasPermission(req.user!.role, 'batch:hold')) {
+    if (!hasPermission(req.user!, 'batch:hold')) {
       throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
     }
     const reason = String((req.body as { reason?: string }).reason ?? '').trim();
@@ -91,7 +91,7 @@ export async function holdBatch(req: Request, res: Response, next: NextFunction)
 
 export async function resumeBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    if (!hasPermission(req.user!.role, 'qa:release') && req.user!.role !== 'ADMIN') {
+    if (!hasPermission(req.user!, 'qa:release') && req.user!.role !== 'ADMIN') {
       throw new AppError(403, 'FORBIDDEN', 'Only QA or Admin can resume batches');
     }
     const batch = await Batch.findById(req.params.batchId);
@@ -139,7 +139,7 @@ export async function resumeBatch(req: Request, res: Response, next: NextFunctio
 
 export async function cancelBatch(req: Request, res: Response, next: NextFunction) {
   try {
-    if (!hasPermission(req.user!.role, 'batch:cancel')) {
+    if (!hasPermission(req.user!, 'batch:cancel')) {
       throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
     }
     const reason = String((req.body as { reason?: string }).reason ?? '').trim();

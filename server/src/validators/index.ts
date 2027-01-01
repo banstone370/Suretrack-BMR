@@ -13,6 +13,22 @@ export const createUserSchema = z.object({
   password: z.string().min(8),
   role: z.nativeEnum(Role),
   department: z.string().optional(),
+  permissions: z.array(z.string().trim().min(1)).max(100).optional(),
+});
+
+export const updateUserSchema = z.object({
+  name: z.string().min(1).optional(),
+  email: z.string().email().optional(),
+  password: z.string().min(8).optional(),
+  role: z.nativeEnum(Role).optional(),
+  department: z.string().optional(),
+  isActive: z.boolean().optional(),
+  permissions: z.array(z.string().trim().min(1)).max(100).optional(),
+  resetPermissions: z.boolean().optional(),
+});
+
+export const resetPasswordSchema = z.object({
+  password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
 /** Sterility & expiry dates are stamped when sterilization starts, not at creation. */

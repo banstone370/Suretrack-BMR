@@ -6,6 +6,8 @@ export interface AuthUser {
   name: string;
   email: string;
   role: Role;
+  /** Effective permissions resolved from role defaults / per-user overrides. */
+  permissions?: string[];
 }
 
 declare global {

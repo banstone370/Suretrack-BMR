@@ -91,10 +91,36 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ],
 };
 
-export function hasPermission(role: Role, permission: Permission): boolean {
-  return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
-}
+export const ALL_PERMISSIONS: Permission[] = [...ALL];
 
 export function permissionsForRole(role: Role): Permission[] {
   return ROLE_PERMISSIONS[role] ?? [];
+}
+
+type PermissionSubject = Role | { role: Role; permissions?: string[] | null };
+
+/** Effective permissions: Admin always has all; custom list overrides role defaults. */
+export function effectivePermissions(subject: {
+  role: Role;
+  permissions?: string[] | null;
+  customPermissions?: boolean;
+}): Permission[] {
+  if (subject.role === Role.ADMIN) return ALL_PERMISSIONS;
+  if (subject.customPermissions) {
+    const custom = new Set(subject.permissions ?? []);
+    return ALL_PERMISSIONS.filter((permission) => custom.has(permission));
+  }
+  return permissionsForRole(subject.role);
+}
+
+export function hasPermission(subject: PermissionSubject, permission: Permission): boolean {
+  if (typeof subject === 'string') {
+    return ROLE_PERMISSIONS[subject]?.includes(permission) ?? false;
+  }
+  if (subject.role === Role.ADMIN) return true;
+  if (Array.isArray(subject.permissions)) {
+    // Auth middleware attaches the already-resolved effective permission list.
+    return subject.permissions.includes(permission);
+  }
+  return ROLE_PERMISSIONS[subject.role]?.includes(permission) ?? false;
 }

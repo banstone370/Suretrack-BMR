@@ -8,7 +8,7 @@ export function requirePermission(...permissions: Permission[]) {
     if (!req.user) {
       return next(new AppError(401, 'UNAUTHORIZED', 'Authentication required'));
     }
-    const allowed = permissions.some((p) => hasPermission(req.user!.role, p));
+    const allowed = permissions.some((p) => hasPermission(req.user!, p));
     if (!allowed) {
       return next(new AppError(403, 'FORBIDDEN', 'Insufficient permissions'));
     }

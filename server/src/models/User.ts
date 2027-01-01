@@ -8,6 +8,10 @@ export interface IUser extends Document {
   passwordHash: string;
   role: Role;
   department?: string;
+  /** Explicit permission list when customPermissions is true. */
+  permissions?: string[];
+  /** When false/undefined, the role's default permissions apply. */
+  customPermissions?: boolean;
   isActive: boolean;
   lastLoginAt?: Date;
   createdAt: Date;
@@ -22,6 +26,8 @@ const userSchema = new Schema<IUser>(
     passwordHash: { type: String, required: true },
     role: { type: String, enum: Object.values(Role), required: true },
     department: { type: String },
+    permissions: { type: [String], default: [] },
+    customPermissions: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date },
   },

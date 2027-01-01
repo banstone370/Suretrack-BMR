@@ -548,7 +548,7 @@ export async function saveStage(params: {
 }) {
   const def = getStageDef(params.slug);
   if (!def) throw new AppError(404, 'NOT_FOUND', 'Unknown stage');
-  if (!hasPermission(params.user.role, def.editPermission)) {
+  if (!hasPermission(params.user, def.editPermission)) {
     throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
   }
 
@@ -630,7 +630,7 @@ export async function submitStage(params: {
 }) {
   const def = getStageDef(params.slug);
   if (!def) throw new AppError(404, 'NOT_FOUND', 'Unknown stage');
-  if (!hasPermission(params.user.role, def.editPermission)) {
+  if (!hasPermission(params.user, def.editPermission)) {
     throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
   }
 
@@ -967,7 +967,7 @@ export async function approveStage(params: {
   if (!def || !def.requiresApprove || !def.approvePermission || !def.nextOnApprove) {
     throw new AppError(400, 'VALIDATION_ERROR', 'This stage does not support approval');
   }
-  if (!hasPermission(params.user.role, def.approvePermission)) {
+  if (!hasPermission(params.user, def.approvePermission)) {
     throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
   }
 
@@ -1061,7 +1061,7 @@ export async function rejectStage(params: {
   if (!def || !def.requiresApprove || !def.approvePermission || !def.nextOnReject) {
     throw new AppError(400, 'VALIDATION_ERROR', 'This stage does not support rejection');
   }
-  if (!hasPermission(params.user.role, def.approvePermission)) {
+  if (!hasPermission(params.user, def.approvePermission)) {
     throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
   }
   if (!params.reason?.trim()) {

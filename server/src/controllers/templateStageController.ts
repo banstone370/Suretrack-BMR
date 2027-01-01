@@ -180,7 +180,7 @@ function signatureRoleOf(el: AnyEl, roles: SignRoleDef[]): string | null {
 }
 
 function isAdmin(user: AuthUser) {
-  return hasPermission(user.role, 'products:manage');
+  return hasPermission(user, 'products:manage');
 }
 
 function isStageRecordComplete(current: Record<string, any>) {
@@ -257,7 +257,7 @@ function canEditStageData(
 ): boolean {
   if (isDataLockedForSignatures(section.signRoles, current)) return false;
   if (isAdmin(user)) return true;
-  if (hasPermission(user.role, 'batches:edit_production')) return true;
+  if (hasPermission(user, 'batches:edit_production')) return true;
   const firstRole = section.signRoles[0];
   if (!firstRole) return false;
   const uid = String(user.id);
@@ -271,7 +271,7 @@ function canCompleteStage(
   current: Record<string, any>,
 ): boolean {
   if (isAdmin(user)) return true;
-  if (hasPermission(user.role, 'batches:edit_production')) return true;
+  if (hasPermission(user, 'batches:edit_production')) return true;
   const uid = String(user.id);
   return section.signRoles.some((role) => effectiveAssignee(section, current, role.id) === uid);
 }

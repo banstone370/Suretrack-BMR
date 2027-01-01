@@ -25,7 +25,7 @@ export async function requestCorrection(params: {
   user: AuthUser;
   req?: Request;
 }) {
-  if (!hasPermission(params.user.role, 'batch:request_correction')) {
+  if (!hasPermission(params.user, 'batch:request_correction')) {
     throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions');
   }
   const def = getStageDef(params.stageSlug);
@@ -94,7 +94,7 @@ export async function resolveCorrection(params: {
   user: AuthUser;
   req?: Request;
 }) {
-  if (!hasPermission(params.user.role, 'qa:release') && params.user.role !== Role.ADMIN) {
+  if (!hasPermission(params.user, 'qa:release') && params.user.role !== Role.ADMIN) {
     throw new AppError(403, 'FORBIDDEN', 'Only QA or Admin can resolve corrections');
   }
 

@@ -10,7 +10,7 @@ import {
   verifyPassword,
   verifyRefreshToken,
 } from '../utils/authTokens.js';
-import { permissionsForRole } from '../workflow/permissions.js';
+import { effectivePermissions } from '../workflow/permissions.js';
 
 export async function login(req: Request, res: Response, next: NextFunction) {
   try {
@@ -52,7 +52,7 @@ export async function login(req: Request, res: Response, next: NextFunction) {
         refreshToken,
         user: {
           ...authUser,
-          permissions: permissionsForRole(user.role),
+          permissions: effectivePermissions(user),
         },
       }),
     );
@@ -103,7 +103,7 @@ export async function me(req: Request, res: Response, next: NextFunction) {
         email: user.email,
         role: user.role,
         department: user.department,
-        permissions: permissionsForRole(user.role),
+        permissions: effectivePermissions(user),
       }),
     );
   } catch (err) {
@@ -111,10 +111,25 @@ export async function me(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+function serializeUser(user: InstanceType<typeof User>) {
+  return {
+    _id: user.id,
+    id: user.id,
+    employeeId: user.employeeId,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    department: user.department,
+    isActive: user.isActive,
+    permissions: effectivePermissions(user),
+    customPermissions: Boolean(user.customPermissions),
+  };
+}
+
 export async function listUsers(_req: Request, res: Response, next: NextFunction) {
   try {
     const users = await User.find().select('-passwordHash').sort({ createdAt: -1 });
-    res.json(ok(users));
+    res.json(ok(users.map((user) => serializeUser(user))));
   } catch (err) {
     next(err);
   }
@@ -151,6 +166,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
       password: string;
       role: string;
       department?: string;
+      permissions?: string[];
     };
     const exists = await User.findOne({
       $or: [{ email: body.email.toLowerCase() }, { employeeId: body.employeeId }],
@@ -158,6 +174,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
     if (exists) {
       throw new AppError(409, 'CONFLICT', 'Email or employee ID already exists');
     }
+    const customPermissions = Array.isArray(body.permissions);
     const user = await User.create({
       employeeId: body.employeeId,
       name: body.name,
@@ -165,6 +182,8 @@ export async function createUser(req: Request, res: Response, next: NextFunction
       passwordHash: await hashPassword(body.password),
       role: body.role,
       department: body.department,
+      permissions: customPermissions ? [...new Set(body.permissions ?? [])] : [],
+      customPermissions,
     });
 
     await writeAudit({
@@ -172,21 +191,15 @@ export async function createUser(req: Request, res: Response, next: NextFunction
       action: 'CREATE_USER',
       entityType: 'User',
       entityId: user.id,
-      newValue: { email: user.email, role: user.role },
+      newValue: {
+        email: user.email,
+        role: user.role,
+        permissions: effectivePermissions(user),
+      },
       req,
     });
 
-    res.status(201).json(
-      ok({
-        id: user.id,
-        employeeId: user.employeeId,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        isActive: user.isActive,
-      }),
-    );
+    res.status(201).json(ok(serializeUser(user)));
   } catch (err) {
     next(err);
   }
@@ -204,7 +217,17 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
       department?: string;
       password?: string;
       isActive?: boolean;
+      permissions?: string[];
+      resetPermissions?: boolean;
     };
+
+    if (body.email !== undefined && body.email.toLowerCase() !== user.email) {
+      const emailClash = await User.findOne({
+        _id: { $ne: user._id },
+        email: body.email.toLowerCase(),
+      });
+      if (emailClash) throw new AppError(409, 'CONFLICT', 'Email already exists');
+    }
 
     const old = {
       name: user.name,
@@ -212,14 +235,29 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
       role: user.role,
       department: user.department,
       isActive: user.isActive,
+      permissions: effectivePermissions(user),
+      customPermissions: Boolean(user.customPermissions),
     };
 
+    const previousRole = user.role;
     if (body.name !== undefined) user.name = body.name;
     if (body.email !== undefined) user.email = body.email.toLowerCase();
     if (body.role !== undefined) user.role = body.role as typeof user.role;
     if (body.department !== undefined) user.department = body.department;
     if (body.isActive !== undefined) user.isActive = body.isActive;
     if (body.password) user.passwordHash = await hashPassword(body.password);
+
+    if (body.resetPermissions) {
+      user.customPermissions = false;
+      user.permissions = [];
+    } else if (Array.isArray(body.permissions)) {
+      user.customPermissions = true;
+      user.permissions = [...new Set(body.permissions)];
+    } else if (body.role !== undefined && body.role !== previousRole) {
+      // Changing the role resets any earlier custom permission list to the new role defaults.
+      user.customPermissions = false;
+      user.permissions = [];
+    }
 
     await user.save();
 
@@ -235,21 +273,37 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
         role: user.role,
         department: user.department,
         isActive: user.isActive,
+        permissions: effectivePermissions(user),
+        customPermissions: Boolean(user.customPermissions),
+        ...(body.password ? { passwordChanged: true } : {}),
       },
       req,
     });
 
-    res.json(
-      ok({
-        id: user.id,
-        employeeId: user.employeeId,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        isActive: user.isActive,
-      }),
-    );
+    res.json(ok(serializeUser(user)));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function changeUserPassword(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    const { password } = req.body as { password: string };
+    user.passwordHash = await hashPassword(password);
+    await user.save();
+
+    await writeAudit({
+      actor: req.user,
+      action: 'CHANGE_USER_PASSWORD',
+      entityType: 'User',
+      entityId: user.id,
+      newValue: { passwordChanged: true },
+      req,
+    });
+
+    res.json(ok({ id: user.id, passwordChanged: true }));
   } catch (err) {
     next(err);
   }
