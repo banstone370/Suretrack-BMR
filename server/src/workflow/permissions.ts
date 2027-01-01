@@ -4,7 +4,6 @@ const ALL: Permission[] = [
   'users:manage',
   'products:manage',
   'sops:manage',
-  'rawMaterials:manage',
   'system:configure',
   'audit:view',
   'batches:view_all',

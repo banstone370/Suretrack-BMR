@@ -32,7 +32,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     title: 'Users, Masters & System',
     permissions: [
       { key: 'users:manage', label: 'Manage users, passwords & permissions' },
-      { key: 'rawMaterials:manage', label: 'Manage raw materials' },
       { key: 'system:configure', label: 'Configure system settings' },
       { key: 'audit:view', label: 'View audit trail' },
     ],

@@ -160,7 +160,6 @@ Suretrack-BMR/
 users:manage
 products:manage
 sops:manage
-rawMaterials:manage
 system:configure
 audit:view
 batches:view_all
@@ -199,7 +198,6 @@ pdf:generate
 | users:manage | ✓ | | | | | | |
 | products:manage | ✓ | | | | | | |
 | sops:manage | ✓ | | | | | | |
-| rawMaterials:manage | ✓ | | | | | | |
 | system:configure | ✓ | | | | | | |
 | audit:view | ✓ | | ✓ | | | ✓ | |
 | batches:view_all | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
