@@ -1,8 +1,10 @@
-import { ArrowLeft, ArrowRight, Check, Pencil } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Pencil, Search, X } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { Modal } from '../../components/common/Modal';
 import { api } from '../../lib/api';
+import { matchesSearch } from '../../lib/search';
 import { cn } from '../../lib/utils';
 import type { ApiResponse, Product } from '../../types';
 import { SectionsBuilder } from './SectionsBuilder';
@@ -64,6 +66,7 @@ export function ProductsPage() {
   const [editError, setEditError] = useState('');
   const [createStep, setCreateStep] = useState<1 | 2>(1);
   const [createSections, setCreateSections] = useState<SectionRow[]>(() => defaultSections());
+  const [search, setSearch] = useState('');
 
   const products = useQuery({
     queryKey: ['products'],
@@ -183,6 +186,21 @@ export function ProductsPage() {
     setEditForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  function openCreate() {
+    setForm(EMPTY_FORM);
+    setCreateSections(defaultSections());
+    setCreateStep(1);
+    setEditingProductId(null);
+    setEditError('');
+    setError('');
+    setShowForm(true);
+  }
+
+  function closeCreate() {
+    setShowForm(false);
+    setError('');
+  }
+
   function openEdit(product: Product) {
     setShowForm(false);
     setError('');
@@ -209,6 +227,29 @@ export function ProductsPage() {
 
   const canManage = hasPermission('products:manage');
   const productToEdit = (products.data ?? []).find((p) => p._id === editingProductId) ?? null;
+  const allProducts = products.data ?? [];
+  const filteredProducts = useMemo(
+    () =>
+      allProducts.filter((product) => {
+        const template = templateOf(product);
+        return matchesSearch(
+          [
+            product.name,
+            product.category,
+            product.catalogueNo,
+            ...(product.catalogueNos ?? []),
+            product.size,
+            ...(product.sizes ?? []),
+            ...(product.variants ?? []),
+            product.description,
+            template?.name,
+            template?.docId,
+          ],
+          search,
+        );
+      }),
+    [allProducts, search],
+  );
 
   return (
     <div className="space-y-5">
@@ -222,25 +263,22 @@ export function ProductsPage() {
         {canManage && (
           <button
             type="button"
-            onClick={() => {
-              setShowForm((v) => !v);
-              setCreateStep(1);
-              setEditingProductId(null);
-              setEditError('');
-              setError('');
-            }}
+            onClick={openCreate}
             className="inline-flex w-full items-center justify-center rounded-md bg-brand-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-800 sm:w-auto sm:py-2"
           >
-            {showForm ? 'Cancel' : 'Add Product'}
+            Add Product
           </button>
         )}
       </div>
 
-      {canManage && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="space-y-5 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5"
-        >
+      <Modal
+        open={canManage && showForm}
+        title="Add Product"
+        subtitle="Create a product master and its BMR process template"
+        onClose={closeCreate}
+        size="xl"
+      >
+        <form onSubmit={onSubmit} className="space-y-5">
           <ol className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line pb-4 text-xs font-medium sm:text-sm">
             <li className="flex items-center gap-2">
               <span
@@ -539,21 +577,23 @@ export function ProductsPage() {
             </div>
           )}
         </form>
-      )}
+      </Modal>
 
-      {canManage && productToEdit && (
-        <form
-          onSubmit={onEditSubmit}
-          className="space-y-5 rounded-xl border border-line bg-white/90 p-4 shadow-sm sm:p-5"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-              Edit product
-            </h2>
-            <p className="text-xs text-muted">
-              {productToEdit.catalogueNo} · process template is not modified here
-            </p>
-          </div>
+      <Modal
+        open={canManage && Boolean(productToEdit)}
+        title="Edit product"
+        subtitle={
+          productToEdit
+            ? `${productToEdit.catalogueNo} · process template is not modified here`
+            : undefined
+        }
+        onClose={() => {
+          setEditingProductId(null);
+          setEditError('');
+        }}
+        size="lg"
+      >
+        <form onSubmit={onEditSubmit} className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm font-medium">
               Product name
@@ -651,10 +691,40 @@ export function ProductsPage() {
             </div>
           </div>
         </form>
-      )}
+      </Modal>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-md">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search products by name, category, catalogue no., size or variant…"
+            className="w-full rounded-md border border-line bg-white py-2 pl-9 pr-9 text-sm outline-none ring-brand-800 focus:ring-2"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-surface hover:text-slate-700"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-muted">
+          Showing {filteredProducts.length} of {allProducts.length} product
+          {allProducts.length === 1 ? '' : 's'}
+        </p>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        {(products.data ?? []).map((product) => {
+        {filteredProducts.map((product) => {
           const template = templateOf(product);
           return (
             <article
@@ -757,8 +827,20 @@ export function ProductsPage() {
             </article>
           );
         })}
-        {products.isSuccess && (products.data?.length ?? 0) === 0 && (
+        {products.isSuccess && allProducts.length === 0 && (
           <p className="text-sm text-muted sm:col-span-2">No products yet. Add the first product.</p>
+        )}
+        {products.isSuccess && allProducts.length > 0 && filteredProducts.length === 0 && (
+          <div className="sm:col-span-2 rounded-xl border border-dashed border-line bg-white/70 px-4 py-8 text-center">
+            <p className="text-sm text-muted">No products match “{search}”.</p>
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="mt-2 text-sm font-medium text-brand-800 hover:underline"
+            >
+              Clear search
+            </button>
+          </div>
         )}
       </div>
     </div>

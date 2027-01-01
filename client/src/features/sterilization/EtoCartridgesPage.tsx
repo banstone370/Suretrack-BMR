@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { Plus, Search, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { Modal } from '../../components/common/Modal';
 import { api } from '../../lib/api';
+import { matchesSearch } from '../../lib/search';
 import { formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchListItem } from '../../types';
 
@@ -45,6 +48,15 @@ function usageLabel(u: CartridgeUsage): string {
   return u.sectionId === MANUAL_USE_SECTION ? `${batch} — batch allocation` : `${batch} / ${u.sectionId}`;
 }
 
+const EMPTY_CARTRIDGE_FORM = {
+  cartridgeBatchNo: '',
+  manufacturer: '',
+  receivedDate: '',
+  expiryDate: '',
+  quantityGrams: 40,
+  stockQuantity: 1,
+};
+
 function isCartridgeUsable(c: Cartridge): boolean {
   if (c.status !== 'AVAILABLE' && c.status !== 'RESERVED') return false;
   if (cartridgeStock(c) <= 0) return false;
@@ -56,16 +68,11 @@ export function EtoCartridgesPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const canManage = hasPermission('eto_cartridge:manage');
-  const [form, setForm] = useState({
-    cartridgeBatchNo: '',
-    manufacturer: '',
-    receivedDate: '',
-    expiryDate: '',
-    quantityGrams: 40,
-    stockQuantity: 1,
-  });
+  const [form, setForm] = useState(EMPTY_CARTRIDGE_FORM);
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [search, setSearch] = useState('');
   const [usingCartridge, setUsingCartridge] = useState<Cartridge | null>(null);
   const [useBatchIds, setUseBatchIds] = useState<string[]>([]);
   const [useError, setUseError] = useState('');
@@ -111,15 +118,9 @@ export function EtoCartridgesPage() {
     },
     onSuccess: () => {
       invalidateEto();
-      setForm({
-        cartridgeBatchNo: '',
-        manufacturer: '',
-        receivedDate: '',
-        expiryDate: '',
-        quantityGrams: 40,
-        stockQuantity: 1,
-      });
+      setForm(EMPTY_CARTRIDGE_FORM);
       setEditingId(null);
+      setShowForm(false);
       setError('');
       setMessage('Cartridge saved.');
     },
@@ -167,14 +168,8 @@ export function EtoCartridgesPage() {
       invalidateEto();
       if (editingId === cartridgeId) {
         setEditingId(null);
-        setForm({
-          cartridgeBatchNo: '',
-          manufacturer: '',
-          receivedDate: '',
-          expiryDate: '',
-          quantityGrams: 40,
-          stockQuantity: 1,
-        });
+        setShowForm(false);
+        setForm(EMPTY_CARTRIDGE_FORM);
       }
       if (usingCartridge?._id === cartridgeId) {
         setUsingCartridge(null);
@@ -217,6 +212,64 @@ export function EtoCartridgesPage() {
     create.mutate();
   }
 
+  function openAdd() {
+    setForm(EMPTY_CARTRIDGE_FORM);
+    setEditingId(null);
+    setError('');
+    setMessage('');
+    setShowForm(true);
+  }
+
+  function closeModal() {
+    setShowForm(false);
+    setEditingId(null);
+    setError('');
+    setForm(EMPTY_CARTRIDGE_FORM);
+  }
+
+  function openEdit(c: Cartridge) {
+    setEditingId(c._id);
+    setError('');
+    setMessage('');
+    setForm({
+      cartridgeBatchNo: c.cartridgeBatchNo,
+      manufacturer: c.manufacturer,
+      receivedDate: String(c.receivedDate ?? '').slice(0, 10),
+      expiryDate: String(c.expiryDate ?? '').slice(0, 10),
+      quantityGrams: c.quantityGrams,
+      stockQuantity: cartridgeStock(c),
+    });
+    setShowForm(true);
+  }
+
+  const allCartridges = list.data ?? [];
+  const filteredCartridges = useMemo(
+    () =>
+      allCartridges.filter((c) =>
+        matchesSearch(
+          [
+            c.cartridgeBatchNo,
+            c.manufacturer,
+            c.status,
+            c.expiryDate,
+            formatDate(c.expiryDate),
+            c.quantityGrams,
+            c.quantityRemainingGrams,
+            cartridgeStock(c),
+            ...(c.usedByBatches ?? []).flatMap((u) => [
+              u.batchNo,
+              u.batchId,
+              u.sectionId,
+              usageLabel(u),
+              u.usedAt,
+            ]),
+          ],
+          search,
+        ),
+      ),
+    [allCartridges, search],
+  );
+
   const existingUseBatchIds = new Set(
     (usingCartridge?.usedByBatches ?? []).map((u) => String(u.batchId)),
   );
@@ -246,9 +299,22 @@ export function EtoCartridgesPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-brand-950">ETO Cartridges</h1>
-        <p className="mt-1 text-sm text-muted">Sterilization gas cartridge inventory &amp; traceability</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-brand-950">ETO Cartridges</h1>
+          <p className="mt-1 text-sm text-muted">
+            Sterilization gas cartridge inventory &amp; traceability
+          </p>
+        </div>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openAdd}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-brand-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-800 sm:w-auto sm:py-2"
+          >
+            <Plus size={16} /> Add cartridge
+          </button>
+        )}
       </div>
 
       {message && (
@@ -375,11 +441,18 @@ export function EtoCartridgesPage() {
         </div>
       )}
 
-      {canManage && (
-        <form
-          onSubmit={onSubmit}
-          className="grid gap-3 rounded-xl border border-line bg-white/90 p-3 shadow-sm sm:p-5 sm:grid-cols-2 lg:grid-cols-3"
-        >
+      <Modal
+        open={canManage && showForm}
+        title={editingId ? 'Edit ETO cartridge' : 'Add ETO cartridge'}
+        subtitle={
+          editingId
+            ? 'Update cartridge stock, dates and manufacturer details'
+            : 'Register a new sterilization gas cartridge'
+        }
+        onClose={closeModal}
+        size="lg"
+      >
+        <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm font-medium">
             Cartridge batch no.
             <input
@@ -452,30 +525,47 @@ export function EtoCartridgesPage() {
             >
               {create.isPending ? 'Saving…' : editingId ? 'Save cartridge' : 'Add cartridge'}
             </button>
-            {editingId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingId(null);
-                  setError('');
-                  setForm({
-                    cartridgeBatchNo: '',
-                    manufacturer: '',
-                    receivedDate: '',
-                    expiryDate: '',
-                    quantityGrams: 40,
-                    stockQuantity: 1,
-                  });
-                }}
-                className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
-              >
-                Cancel
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={closeModal}
+              className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
+            >
+              Cancel
+            </button>
           </div>
-          {error && <p className="text-sm text-danger sm:col-span-2 lg:col-span-3">{error}</p>}
+          {error && <p className="text-sm text-danger sm:col-span-2">{error}</p>}
         </form>
-      )}
+      </Modal>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-md">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search cartridges by batch no., manufacturer, status, expiry or batch…"
+            className="w-full rounded-md border border-line bg-white py-2 pl-9 pr-9 text-sm outline-none ring-brand-800 focus:ring-2"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-surface hover:text-slate-700"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-muted">
+          Showing {filteredCartridges.length} of {allCartridges.length} cartridge
+          {allCartridges.length === 1 ? '' : 's'}
+        </p>
+      </div>
 
       <div className="table-scroll rounded-xl border border-line bg-white/80 shadow-sm">
         <table className="min-w-full text-left text-sm">
@@ -492,7 +582,7 @@ export function EtoCartridgesPage() {
             </tr>
           </thead>
           <tbody>
-            {(list.data ?? []).map((c) => (
+            {filteredCartridges.map((c) => (
               <tr key={c._id} className="border-t border-line/70">
                 <td className="px-5 py-3 font-medium">{c.cartridgeBatchNo}</td>
                 <td className="px-5 py-3">{c.manufacturer}</td>
@@ -560,20 +650,7 @@ export function EtoCartridgesPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingId(c._id);
-                          setError('');
-                          setMessage('');
-                          setForm({
-                            cartridgeBatchNo: c.cartridgeBatchNo,
-                            manufacturer: c.manufacturer,
-                            receivedDate: String(c.receivedDate ?? '').slice(0, 10),
-                            expiryDate: String(c.expiryDate ?? '').slice(0, 10),
-                            quantityGrams: c.quantityGrams,
-                            stockQuantity: cartridgeStock(c),
-                          });
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
+                        onClick={() => openEdit(c)}
                         className="rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-brand-900 hover:bg-brand-50"
                       >
                         Edit
@@ -604,10 +681,24 @@ export function EtoCartridgesPage() {
                 </td>
               </tr>
             ))}
-            {list.isSuccess && (list.data?.length ?? 0) === 0 && (
+            {list.isSuccess && allCartridges.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-5 py-8 text-center text-muted">
-                  No cartridges yet. Run seed or add one above.
+                  No cartridges yet. Add one to get started.
+                </td>
+              </tr>
+            )}
+            {list.isSuccess && allCartridges.length > 0 && filteredCartridges.length === 0 && (
+              <tr>
+                <td colSpan={8} className="px-5 py-8 text-center text-sm text-muted">
+                  No cartridges match “{search}”.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="font-medium text-brand-800 hover:underline"
+                  >
+                    Clear search
+                  </button>
                 </td>
               </tr>
             )}

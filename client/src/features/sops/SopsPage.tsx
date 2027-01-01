@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { Plus, Search, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { Modal } from '../../components/common/Modal';
 import { api } from '../../lib/api';
+import { matchesSearch } from '../../lib/search';
 import { formatDate } from '../../lib/utils';
 import type { ApiResponse } from '../../types';
 
@@ -49,8 +52,10 @@ export function SopsPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [search, setSearch] = useState('');
 
   const list = useQuery({
     queryKey: ['sops'],
@@ -79,6 +84,7 @@ export function SopsPage() {
       const wasEditing = Boolean(editingId);
       setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
       setEditingId(null);
+      setShowForm(false);
       setError('');
       setMessage(wasEditing ? 'SOP updated.' : 'SOP added.');
     },
@@ -119,13 +125,77 @@ export function SopsPage() {
     create.mutate();
   }
 
+  function openAdd() {
+    setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
+    setEditingId(null);
+    setError('');
+    setMessage('');
+    setShowForm(true);
+  }
+
+  function closeModal() {
+    setShowForm(false);
+    setEditingId(null);
+    setError('');
+    setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
+  }
+
+  function openEdit(sop: Sop) {
+    setEditingId(sop._id);
+    setError('');
+    setMessage('');
+    setForm({
+      sopNo: sop.sopNo,
+      title: sop.title,
+      version: sop.version,
+      effectiveDate: String(sop.effectiveDate ?? '').slice(0, 10),
+      description: sop.description ?? '',
+      sections: sectionsToText(sop.sections),
+      status: (sop.status as 'DRAFT' | 'APPROVED' | 'SUPERSEDED') ?? 'DRAFT',
+    });
+    setShowForm(true);
+  }
+
+  const allSops = list.data ?? [];
+  const filteredSops = useMemo(
+    () =>
+      allSops.filter((sop) =>
+        matchesSearch(
+          [
+            sop.sopNo,
+            sop.title,
+            sop.version,
+            sop.status,
+            sop.effectiveDate,
+            formatDate(sop.effectiveDate),
+            sop.description,
+            ...(sop.sections ?? []).flatMap((section) => [section.title, section.content]),
+          ],
+          search,
+        ),
+      ),
+    [allSops, search],
+  );
+  const canManage = hasPermission('sops:manage');
+
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-brand-950">SOPs</h1>
-        <p className="mt-1 text-sm text-muted">
-          Controlled procedures referenced by batch process templates
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-brand-950">SOPs</h1>
+          <p className="mt-1 text-sm text-muted">
+            Controlled procedures referenced by batch process templates
+          </p>
+        </div>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openAdd}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-brand-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-800 sm:w-auto sm:py-2"
+          >
+            <Plus size={16} /> Add SOP
+          </button>
+        )}
       </div>
 
       {message && (
@@ -134,11 +204,18 @@ export function SopsPage() {
         </p>
       )}
 
-      {hasPermission('sops:manage') && (
-        <form
-          onSubmit={onSubmit}
-          className="grid gap-3 rounded-xl border border-line bg-white/90 p-3 shadow-sm sm:p-5 sm:grid-cols-2"
-        >
+      <Modal
+        open={canManage && showForm}
+        title={editingId ? 'Edit SOP' : 'Add SOP'}
+        subtitle={
+          editingId
+            ? 'Update the controlled procedure details and sections'
+            : 'Register a new controlled procedure'
+        }
+        onClose={closeModal}
+        size="lg"
+      >
+        <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm font-medium">
             SOP No.
             <input
@@ -222,24 +299,47 @@ export function SopsPage() {
               >
                 {create.isPending ? 'Saving…' : editingId ? 'Save SOP' : 'Add SOP'}
               </button>
-              {editingId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setError('');
-                    setForm({ ...EMPTY_FORM, effectiveDate: new Date().toISOString().slice(0, 10) });
-                  }}
-                  className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
-                >
-                  Cancel
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-md border border-line px-4 py-2 text-sm hover:bg-brand-50"
+              >
+                Cancel
+              </button>
             </div>
             {error && <p className="mt-2 text-sm text-danger">{error}</p>}
           </div>
         </form>
-      )}
+      </Modal>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-md">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search SOPs by no., title, status, description or section…"
+            className="w-full rounded-md border border-line bg-white py-2 pl-9 pr-9 text-sm outline-none ring-brand-800 focus:ring-2"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-surface hover:text-slate-700"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-muted">
+          Showing {filteredSops.length} of {allSops.length} SOP{allSops.length === 1 ? '' : 's'}
+        </p>
+      </div>
 
       <div className="table-scroll rounded-xl border border-line bg-white/80 shadow-sm">
         <table className="min-w-full text-left text-sm">
@@ -257,7 +357,7 @@ export function SopsPage() {
             </tr>
           </thead>
           <tbody>
-            {(list.data ?? []).map((sop) => (
+            {filteredSops.map((sop) => (
               <tr key={sop._id} className="border-t border-line/70">
                 <td className="px-5 py-3 font-medium">{sop.sopNo}</td>
                 <td className="px-5 py-3">
@@ -321,24 +421,7 @@ export function SopsPage() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingId(sop._id);
-                          setError('');
-                          setMessage('');
-                          setForm({
-                            sopNo: sop.sopNo,
-                            title: sop.title,
-                            version: sop.version,
-                            effectiveDate: String(sop.effectiveDate ?? '').slice(0, 10),
-                            description: sop.description ?? '',
-                            sections: sectionsToText(sop.sections),
-                            status: (sop.status as
-                              | 'DRAFT'
-                              | 'APPROVED'
-                              | 'SUPERSEDED') ?? 'DRAFT',
-                          });
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
+                        onClick={() => openEdit(sop)}
                         className="rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-brand-900 hover:bg-brand-50"
                       >
                         Edit
@@ -364,6 +447,33 @@ export function SopsPage() {
                 )}
               </tr>
             ))}
+            {list.isSuccess && allSops.length === 0 && (
+              <tr>
+                <td
+                  colSpan={canManage ? 7 : 6}
+                  className="px-5 py-8 text-center text-sm text-muted"
+                >
+                  No SOPs yet.
+                </td>
+              </tr>
+            )}
+            {list.isSuccess && allSops.length > 0 && filteredSops.length === 0 && (
+              <tr>
+                <td
+                  colSpan={canManage ? 7 : 6}
+                  className="px-5 py-8 text-center text-sm text-muted"
+                >
+                  No SOPs match “{search}”.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="font-medium text-brand-800 hover:underline"
+                  >
+                    Clear search
+                  </button>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
