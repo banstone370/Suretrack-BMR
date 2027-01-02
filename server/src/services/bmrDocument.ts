@@ -527,6 +527,10 @@ export function normalizeSection(raw: unknown, index: number): Record<string, an
     hidden: src.hidden === true,
     pageBreakBefore: src.pageBreakBefore === true,
     instructions: asString(src.instructions, 4000),
+    sopSelection: asString(src.sopSelection, 4000) || undefined,
+    sopSelections: Array.isArray(src.sopSelections)
+      ? src.sopSelections.slice(0, 200).map((v: unknown) => asString(v, 4000))
+      : undefined,
     background: asString(src.background, 20),
     padding: asNumber(src.padding, 0, 0, 40),
     condition:
@@ -1100,38 +1104,76 @@ export function resolveEtoTextTokens(text: unknown, ctx: Record<string, any> | n
   return resolveEtoPlaceholders(raw, (ctx ?? {}) as Record<string, any>);
 }
 
+const SOP_LINE_SPLIT_RE = /(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i;
+const SOP_LINE_DELIM_RE = /^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i;
+
+export type SopSelectionInput = string | Array<string | null | undefined> | null | undefined;
+
+/** Number of `{data_sop}` placeholders in a piece of text. */
+export function countSopOccurrences(value: unknown): number {
+  const matches = String(value ?? '').match(SOP_PLACEHOLDER_RE);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Per-field SOP selections for an element: `props.sopSelections[field]` when
+ * present, otherwise the legacy single `props.sopSelection`.
+ */
+export function fieldSopSelections(
+  props: Record<string, any> | null | undefined,
+  field: string,
+): SopSelectionInput {
+  const map = props?.sopSelections;
+  if (map && typeof map === 'object' && Array.isArray((map as Record<string, any>)[field])) {
+    return (map as Record<string, any>)[field] as Array<string | null | undefined>;
+  }
+  return (props?.sopSelection as string | undefined) ?? '';
+}
+
 /**
  * Resolve `{data_sop}` placeholders in BMR template text using batch process
  * context. Each line/paragraph is matched by its surrounding keywords (e.g.
  * "At 200°C For Paper Pouch" picks the paper sealing-mode SOP; sterility and
  * BET lines pick their respective SOPs). `sectionHint` disambiguates generic
  * lines such as "AS PER SOP NO. {data_sop}" using the section title/key.
+ * `sopSelection` may be a single legacy value or an array of per-occurrence
+ * selections; `occurrenceOffset` lets list renderers continue the selection
+ * index across items.
  */
 export function resolveBmrText(
   text: unknown,
   ctx: Record<string, any> | null | undefined,
   sectionHint?: string,
-  sopSelection?: string | null,
+  sopSelection?: SopSelectionInput,
+  occurrenceOffset = 0,
 ): string {
   const raw = String(text ?? '');
   if (!raw) return raw;
   const context = (ctx ?? {}) as Record<string, any>;
-  const picked = String(sopSelection ?? '').trim();
+  const isList = Array.isArray(sopSelection);
+  const pickedLegacy = !isList ? String(sopSelection ?? '').trim() : '';
+  const listSelections = isList ? (sopSelection as Array<string | null | undefined>) : [];
   let out = raw;
   if (/\{\s*data_sop\s*\}/i.test(out)) {
-    if (picked) {
-      out = out.replace(SOP_PLACEHOLDER_RE, () => picked);
+    if (!isList && pickedLegacy) {
+      out = out.replace(SOP_PLACEHOLDER_RE, () => pickedLegacy);
     } else {
       // Split on line breaks and block-level tags so each logical line is matched
       // independently, while preserving the original markup (including rich text).
-      const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+      const parts = out.split(SOP_LINE_SPLIT_RE);
+      let occurrence = 0;
       out = parts
         .map((part) => {
           if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
-          if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
-          const resolved = resolveSopFromContext(context, part, sectionHint);
-          if (!resolved) return part;
-          return part.replace(SOP_PLACEHOLDER_RE, () => resolved);
+          if (SOP_LINE_DELIM_RE.test(part)) return part;
+          return part.replace(SOP_PLACEHOLDER_RE, (match) => {
+            const idx = occurrenceOffset + occurrence;
+            occurrence += 1;
+            const picked = String(listSelections[idx] ?? '').trim();
+            if (picked) return picked;
+            const resolved = resolveSopFromContext(context, part, sectionHint);
+            return resolved || match;
+          });
         })
         .join('');
     }

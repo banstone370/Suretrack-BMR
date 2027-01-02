@@ -312,6 +312,37 @@ export function TemplateBuilderPage() {
     [doc, commitDoc],
   );
 
+  const handleSetSectionSopSelections = useCallback(
+    (sectionId: string, selections: string[]) => {
+      if (!doc) return;
+      const clone = JSON.parse(JSON.stringify(doc)) as BmrDocument;
+      const section = clone.sections.find((s) => s.id === sectionId);
+      if (!section) return;
+      section.sopSelections = selections;
+      commitDoc(clone);
+    },
+    [doc, commitDoc],
+  );
+
+  const handleSetElementSopSelections = useCallback(
+    (elementId: string, field: string, selections: string[]) => {
+      if (!doc) return;
+      const clone = JSON.parse(JSON.stringify(doc)) as BmrDocument;
+      const changed = updateElementInDoc(clone, elementId, (el) => {
+        const props = { ...(el.props ?? {}) };
+        const map =
+          props.sopSelections && typeof props.sopSelections === 'object' && !Array.isArray(props.sopSelections)
+            ? { ...(props.sopSelections as Record<string, unknown>) }
+            : {};
+        map[field] = selections;
+        props.sopSelections = map;
+        el.props = props;
+      });
+      if (changed) commitDoc(clone);
+    },
+    [doc, commitDoc],
+  );
+
   const handleCanvasDrop = useCallback(
     (payload: DropPayload, target: DropTarget) => {
       if (!doc || readOnly) return;
@@ -937,6 +968,8 @@ export function TemplateBuilderPage() {
                 onMoveOrder: handleMoveOrder,
                 onDuplicate: handleDuplicate,
                 onDelete: handleDelete,
+                onSetSectionSopSelections: handleSetSectionSopSelections,
+                onSetElementSopSelections: handleSetElementSopSelections,
               }}
             />
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500">

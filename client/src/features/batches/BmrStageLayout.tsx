@@ -13,6 +13,8 @@ import { formatDate } from '../../lib/utils';
 import {
   evalCondition,
   formatDateValue,
+  countSopOccurrences,
+  fieldSopSelections,
   resolveBmrText,
   resolveField,
   resolveSignature,
@@ -198,7 +200,8 @@ function LayoutElement({ el, ...rest }: LayoutElementProps) {
     );
   }
 
-  const sop = (value: unknown) => resolveBmrText(value, rest.ctx, rest.sectionHint, p.sopSelection);
+  const sop = (value: unknown, field = 'text', occurrenceOffset = 0) =>
+    resolveBmrText(value, rest.ctx, rest.sectionHint, fieldSopSelections(p, field), occurrenceOffset);
   const style: CSSProperties = {
     fontFamily: p.fontFamily || undefined,
     fontSize: p.fontSize ? `${p.fontSize * 1.333}px` : undefined,
@@ -239,7 +242,15 @@ function LayoutElement({ el, ...rest }: LayoutElementProps) {
       );
     case 'bulletList':
     case 'numberedList': {
-      const items: string[] = Array.isArray(p.items) ? p.items.map((it: unknown) => sop(String(it ?? ''))) : [];
+      let offset = 0;
+      const items: string[] = Array.isArray(p.items)
+        ? p.items.map((it: unknown) => {
+            const raw = String(it ?? '');
+            const resolved = sop(raw, 'items', offset);
+            offset += countSopOccurrences(raw);
+            return resolved;
+          })
+        : [];
       return (
         <ul style={{ ...style, ...box }} className={`${type === 'bulletList' ? 'list-disc' : 'list-decimal'} pl-5 text-[12px] leading-5`}>
           {items.map((it, i) => (
@@ -320,7 +331,7 @@ function LayoutElement({ el, ...rest }: LayoutElementProps) {
 function LayoutField({ el, ctx, sectionHint, data, editable, dateBounds, setField }: LayoutElementProps) {
   const p = el.props ?? {};
   const type = el.type;
-  const label = resolveBmrText(String(p.label || ''), ctx, sectionHint, p.sopSelection);
+  const label = resolveBmrText(String(p.label || ''), ctx, sectionHint, fieldSopSelections(p, 'label'));
   const widthStyle: CSSProperties | undefined = p.width
     ? { width: `${Math.min(100, Math.max(10, Number(p.width)))}%` }
     : undefined;
@@ -512,7 +523,7 @@ function LayoutTable({
     setRows(rows.map((r, i) => (i === rowIdx ? { ...r, [key]: value } : r)));
   };
 
-  const title = p.title ? resolveBmrText(p.title, ctx, sectionHint, p.sopSelection) : '';
+  const title = p.title ? resolveBmrText(p.title, ctx, sectionHint, fieldSopSelections(p, 'title')) : '';
 
   return (
     <div style={widthStyle}>
@@ -1038,7 +1049,7 @@ function LayoutSignature({
   }
   const roleId = signatureBindings.elementRoles[String(el.id ?? '')] ?? null;
   const baseLabel =
-    String(resolveBmrText(p.label ?? '', ctx, sectionHint, p.sopSelection)).trim() ||
+    String(resolveBmrText(p.label ?? '', ctx, sectionHint, fieldSopSelections(p, 'label'))).trim() ||
     sig.label ||
     SIG_DEFAULT_LABELS[el.type] ||
     'Signature';

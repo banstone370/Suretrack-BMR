@@ -10,6 +10,8 @@ import {
 import type { DragEvent } from 'react';
 import { createElement } from './definitions';
 import {
+  countSopOccurrences,
+  fieldSopSelections,
   formatValue,
   getPath,
   isBlank,
@@ -18,7 +20,9 @@ import {
   resolveSignature,
   resolveTable,
   stripHtmlToText,
+  type SopSelectionInput,
 } from './resolve';
+import { InlineSopSelections } from './SopSourceSelect';
 import type { BmrDocument, BmrElement } from './types';
 import {
   buildSignatureSequence,
@@ -41,6 +45,14 @@ export interface CanvasActions {
   onMoveOrder: (id: string, dir: -1 | 1) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
+  onSetSectionSopSelections?: (sectionId: string, selections: string[]) => void;
+  onSetElementSopSelections?: (elementId: string, field: string, selections: string[]) => void;
+}
+
+function selectionList(value: SopSelectionInput, count: number): string[] {
+  if (Array.isArray(value)) return Array.from({ length: count }, (_, i) => String(value[i] ?? ''));
+  const single = String(value ?? '');
+  return Array.from({ length: count }, () => single);
 }
 
 const SIGNATURE_TYPES = new Set([
@@ -218,8 +230,27 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
                   </div>
                 </div>
                 {section.instructions && (
-                  <div className="mb-2 whitespace-pre-wrap px-1 text-[10.5px] italic text-slate-500">
-                    {resolveBmrText(section.instructions, ctx, sectionHint, section.sopSelection)}
+                  <div className="mb-2 px-1">
+                    <div className="whitespace-pre-wrap text-[10.5px] italic text-slate-500">
+                      {resolveBmrText(
+                        section.instructions,
+                        ctx,
+                        sectionHint,
+                        Array.isArray(section.sopSelections) ? section.sopSelections : section.sopSelection,
+                      )}
+                    </div>
+                    {countSopOccurrences(section.instructions) > 0 && (
+                      <InlineSopSelections
+                        count={countSopOccurrences(section.instructions)}
+                        selections={
+                          Array.isArray(section.sopSelections)
+                            ? section.sopSelections
+                            : selectionList(section.sopSelection, countSopOccurrences(section.instructions))
+                        }
+                        readOnly={readOnly}
+                        onChange={(next) => actions.onSetSectionSopSelections?.(section.id, next)}
+                      />
+                    )}
                   </div>
                 )}
                 <ElementList
@@ -414,7 +445,14 @@ function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, signature
       }}
     >
       {el.type !== 'columns' && el.type !== 'container' && (
-        <ElementBody el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />
+        <ElementBody
+          el={el}
+          ctx={ctx}
+          sectionHint={sectionHint}
+          signatureSeq={signatureSeq}
+          readOnly={readOnly}
+          actions={actions}
+        />
       )}
       {el.type === 'columns' && (
         <div className="flex" style={{ gap: props.gap ?? 8 }}>
@@ -566,20 +604,34 @@ function conditionVisible(rule: Record<string, any>, ctx: Record<string, any>): 
   }
 }
 
+const TEXT_BODY_TYPES = new Set([
+  'heading',
+  'subheading',
+  'paragraph',
+  'richText',
+  'instructions',
+  'notes',
+]);
+
 function ElementBody({
   el,
   ctx,
   sectionHint,
   signatureSeq,
+  readOnly,
+  actions,
 }: {
   el: BmrElement;
   ctx: Record<string, any>;
   sectionHint?: string;
   signatureSeq?: SignatureSequence;
+  readOnly?: boolean;
+  actions: CanvasActions;
 }) {
   const p = el.props ?? {};
   const type = el.type;
-  const sop = (value: unknown) => resolveBmrText(value, ctx, sectionHint, p.sopSelection);
+  const sop = (value: unknown, field = 'text', occurrenceOffset = 0) =>
+    resolveBmrText(value, ctx, sectionHint, fieldSopSelections(p, field), occurrenceOffset);
   const style: React.CSSProperties = {
     fontFamily: p.fontFamily || undefined,
     fontSize: p.fontSize ? `${p.fontSize * 1.333}px` : undefined,
@@ -595,42 +647,61 @@ function ElementBody({
     padding: p.padding ? `${p.padding}px` : undefined,
   };
 
+  let body: React.ReactNode = null;
+  let sopField: string | null = null;
+  let sopCount = 0;
+  let sopSelection: SopSelectionInput = '';
+
   switch (type) {
     case 'heading':
-      return (
+      body = (
         <div style={{ ...style, color: p.color || '#0b4f6c', fontSize: `${(p.fontSize ?? 13.5) * 1.333}px` }} className="font-bold">
           {p.text ? sop(p.text) : 'Heading'}
         </div>
       );
+      break;
     case 'subheading':
-      return (
+      body = (
         <div style={{ ...style, fontSize: `${(p.fontSize ?? 11) * 1.333}px` }} className="font-semibold">
           {p.text ? sop(p.text) : 'Subheading'}
         </div>
       );
+      break;
     case 'paragraph':
-      return <div style={{ ...style, ...box }} className="whitespace-pre-wrap">{sop(p.text ?? '')}</div>;
+      body = <div style={{ ...style, ...box }} className="whitespace-pre-wrap">{sop(p.text ?? '')}</div>;
+      break;
     case 'richText':
-      return (
+      body = (
         <div
           style={{ ...style, ...box }}
           className="bmr-richtext [&_p]:my-0.5"
           dangerouslySetInnerHTML={{ __html: sop(p.text || '') }}
         />
       );
+      break;
     case 'bulletList':
     case 'numberedList': {
-      const items: string[] = Array.isArray(p.items) ? p.items.map((it: unknown) => sop(String(it ?? ''))) : [];
-      return (
+      const selections = fieldSopSelections(p, 'items');
+      let offset = 0;
+      const items: string[] = Array.isArray(p.items)
+        ? p.items.map((it: unknown) => {
+            const raw = String(it ?? '');
+            const resolved = resolveBmrText(raw, ctx, sectionHint, selections, offset);
+            offset += countSopOccurrences(raw);
+            return resolved;
+          })
+        : [];
+      body = (
         <ul style={{ ...style, ...box }} className={`${type === 'bulletList' ? 'list-disc' : 'list-decimal'} pl-5`}>
           {items.map((it, i) => (
             <li key={i}>{it}</li>
           ))}
         </ul>
       );
+      break;
     }
     case 'instructions':
-      return (
+      body = (
         <div
           className="whitespace-pre-wrap text-[11px] italic"
           style={{ background: p.bg || '#f3f7fa', border: `1px solid ${p.borderColor || '#d9e2ea'}`, color: p.color || '#3f4c57', padding: p.padding ?? 6, ...style }}
@@ -638,8 +709,9 @@ function ElementBody({
           {p.text ? sop(p.text) : 'Instructions'}
         </div>
       );
+      break;
     case 'notes':
-      return (
+      body = (
         <div
           className="whitespace-pre-wrap text-[11px] italic"
           style={{ background: p.bg || '#fff8e6', border: `1px solid ${p.borderColor || '#e8cf94'}`, color: p.color || '#6b4e16', padding: p.padding ?? 6, ...style }}
@@ -647,37 +719,85 @@ function ElementBody({
           {p.text ? sop(p.text) : 'Note'}
         </div>
       );
+      break;
     case 'divider':
-      return <div style={{ borderTop: `${p.borderWidth || 1}px solid ${p.borderColor || p.color || '#9fb0bd'}`, marginTop: 4, marginBottom: 4 }} />;
+      body = <div style={{ borderTop: `${p.borderWidth || 1}px solid ${p.borderColor || p.color || '#9fb0bd'}`, marginTop: 4, marginBottom: 4 }} />;
+      break;
     case 'spacer':
-      return <div style={{ height: p.height ?? 14 }} />;
+      body = <div style={{ height: p.height ?? 14 }} />;
+      break;
     case 'table':
-      return <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
+      body = <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
+      sopField = 'title';
+      sopSelection = fieldSopSelections(p, 'title');
+      sopCount = countSopOccurrences(p.title);
+      break;
     case 'image':
     case 'imageCaption':
     case 'productLabel':
-      return <ImagePreview el={el} ctx={ctx} />;
+      body = <ImagePreview el={el} ctx={ctx} />;
+      break;
     case 'imageGallery':
-      return <GalleryPreview el={el} ctx={ctx} />;
+      body = <GalleryPreview el={el} ctx={ctx} />;
+      break;
     case 'attachment':
     case 'pdfAttachment':
-      return <AttachmentPreview el={el} ctx={ctx} />;
+      body = <AttachmentPreview el={el} ctx={ctx} />;
+      break;
     case 'qrCode':
     case 'barcode':
-      return <CodePreview el={el} ctx={ctx} />;
+      body = <CodePreview el={el} ctx={ctx} />;
+      break;
     case 'pageBreak':
-      return (
+      body = (
         <div className="flex items-center gap-2 py-2 text-[10px] font-medium uppercase tracking-wide text-slate-400">
           <span className="h-px flex-1 border-t border-dashed border-slate-400" />
           Page break
           <span className="h-px flex-1 border-t border-dashed border-slate-400" />
         </div>
       );
+      break;
     default:
-      if (FIELD_TYPES.has(type)) return <FieldPreview el={el} ctx={ctx} />;
-      if (SIGNATURE_TYPES.has(type)) return <SignaturePreview el={el} ctx={ctx} signatureSeq={signatureSeq} />;
-      return <div className="text-[11px] text-slate-400">[{type}]</div>;
+      if (FIELD_TYPES.has(type)) {
+        body = <FieldPreview el={el} ctx={ctx} />;
+        sopField = 'label';
+        sopSelection = fieldSopSelections(p, 'label');
+        sopCount = countSopOccurrences(p.label);
+      } else if (SIGNATURE_TYPES.has(type)) {
+        body = <SignaturePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
+        sopField = 'label';
+        sopSelection = fieldSopSelections(p, 'label');
+        sopCount = countSopOccurrences(p.label);
+      } else {
+        body = <div className="text-[11px] text-slate-400">[{type}]</div>;
+      }
   }
+
+  if (!sopField && TEXT_BODY_TYPES.has(type)) {
+    sopField = 'text';
+    sopSelection = fieldSopSelections(p, 'text');
+    sopCount = countSopOccurrences(p.text);
+  } else if (!sopField && (type === 'bulletList' || type === 'numberedList')) {
+    sopField = 'items';
+    sopSelection = fieldSopSelections(p, 'items');
+    sopCount = Array.isArray(p.items)
+      ? p.items.reduce((sum: number, it: unknown) => sum + countSopOccurrences(it), 0)
+      : 0;
+  }
+
+  return (
+    <>
+      {body}
+      {sopField && sopCount > 0 && (
+        <InlineSopSelections
+          count={sopCount}
+          selections={selectionList(sopSelection, sopCount)}
+          readOnly={readOnly}
+          onChange={(next) => actions.onSetElementSopSelections?.(el.id, sopField as string, next)}
+        />
+      )}
+    </>
+  );
 }
 
 function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) {
@@ -685,7 +805,7 @@ function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> })
   const type = el.type;
   const display = resolveField(el, ctx);
   const size = p.fontSize ?? 9.5;
-  const label = String(resolveBmrText(p.label ?? '', ctx, undefined, p.sopSelection)).trim();
+  const label = String(resolveBmrText(p.label ?? '', ctx, undefined, fieldSopSelections(p, 'label'))).trim();
   const stacked = p.layout === 'stacked' || p.layout === 'boxed';
   const widthStyle: React.CSSProperties = { width: `${Math.min(100, Math.max(10, p.width ?? 100))}%` };
   const labelEl = label && (
@@ -840,7 +960,7 @@ function TablePreview({
 
   return (
     <div style={widthStyle}>
-      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{resolveBmrText(p.title, ctx, sectionHint, p.sopSelection)}</div>}
+      {p.title && <div className="mb-1 text-[11.5px] font-bold text-slate-800">{resolveBmrText(p.title, ctx, sectionHint, fieldSopSelections(p, 'title'))}</div>}
       <table
         className="w-full table-fixed border-collapse"
         style={{ fontSize: `${fontSize * 1.333}px`, color: p.color || '#14212b' }}
@@ -1081,16 +1201,22 @@ const SIG_DEFAULT_LABELS: Record<string, string> = {
 function SignaturePreview({
   el,
   ctx,
+  sectionHint,
   signatureSeq,
 }: {
   el: BmrElement;
   ctx: Record<string, any>;
+  sectionHint?: string;
   signatureSeq?: SignatureSequence;
 }) {
   const p = el.props ?? {};
   const sig = resolveSignature(el, ctx);
   const compact = el.type === 'designation' || el.type === 'approvalDate';
-  const baseLabel = String(p.label || '').trim() || sig.label || SIG_DEFAULT_LABELS[el.type] || 'Signature';
+  const baseLabel =
+    String(resolveBmrText(p.label ?? '', ctx, sectionHint, fieldSopSelections(p, 'label'))).trim() ||
+    sig.label ||
+    SIG_DEFAULT_LABELS[el.type] ||
+    'Signature';
   const label = compact ? baseLabel : numberedSignatureLabel(signatureSeq?.elements[el.id], baseLabel);
   const width = `${Math.min(100, Math.max(15, p.width ?? 100))}%`;
   if (compact) {

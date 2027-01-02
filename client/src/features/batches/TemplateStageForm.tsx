@@ -307,7 +307,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     String(sectionDef?.instructions ?? '').trim(),
     liveCtx,
     sectionHint,
-    (sectionDef as { sopSelection?: string } | undefined)?.sopSelection,
+    (sectionDef as { sopSelection?: string; sopSelections?: string[] } | undefined)?.sopSelections ??
+      (sectionDef as { sopSelection?: string; sopSelections?: string[] } | undefined)?.sopSelection,
   );
   const layoutElements = (sectionDef?.elements ?? []) as SnapEl[];
   const signatureBindings = useMemo(

@@ -699,30 +699,70 @@ export function resolveEtoTextTokens(text: unknown, ctx: Record<string, any> | n
   return resolveEtoPlaceholders(raw, (ctx ?? {}) as Record<string, any>);
 }
 
-/** Resolve `{data_sop}` and ETO placeholders in BMR template text using batch/process context. */
+const SOP_LINE_SPLIT_RE = /(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i;
+const SOP_LINE_DELIM_RE = /^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i;
+
+export type SopSelectionInput = string | Array<string | null | undefined> | null | undefined;
+
+/** Number of `{data_sop}` placeholders in a piece of text. */
+export function countSopOccurrences(value: unknown): number {
+  const matches = String(value ?? '').match(SOP_PLACEHOLDER_RE);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Per-field SOP selections for an element: `props.sopSelections[field]` when
+ * present, otherwise the legacy single `props.sopSelection`.
+ */
+export function fieldSopSelections(
+  props: Record<string, any> | null | undefined,
+  field: string,
+): SopSelectionInput {
+  const map = props?.sopSelections;
+  if (map && typeof map === 'object' && Array.isArray((map as Record<string, any>)[field])) {
+    return (map as Record<string, any>)[field] as Array<string | null | undefined>;
+  }
+  return (props?.sopSelection as string | undefined) ?? '';
+}
+
+/**
+ * Resolve `{data_sop}` and ETO placeholders in BMR template text using batch/process context.
+ * `sopSelection` may be a single legacy value (applies to every occurrence) or an
+ * array of per-occurrence selections. `occurrenceOffset` allows list renderers to
+ * pass a continuation slice of selections for each item.
+ */
 export function resolveBmrText(
   text: unknown,
   ctx: Record<string, any> | null | undefined,
   sectionHint?: string,
-  sopSelection?: string | null,
+  sopSelection?: SopSelectionInput,
+  occurrenceOffset = 0,
 ): string {
   const raw = String(text ?? '');
   if (!raw) return raw;
   const context = (ctx ?? {}) as Record<string, any>;
-  const picked = String(sopSelection ?? '').trim();
+  const isList = Array.isArray(sopSelection);
+  const pickedLegacy = !isList ? String(sopSelection ?? '').trim() : '';
+  const listSelections = isList ? (sopSelection as Array<string | null | undefined>) : [];
   let out = raw;
   if (/\{\s*data_sop\s*\}/i.test(out)) {
-    if (picked) {
-      out = out.replace(SOP_PLACEHOLDER_RE, () => picked);
+    if (!isList && pickedLegacy) {
+      out = out.replace(SOP_PLACEHOLDER_RE, () => pickedLegacy);
     } else {
-      const parts = out.split(/(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)/i);
+      const parts = out.split(SOP_LINE_SPLIT_RE);
+      let occurrence = 0;
       out = parts
         .map((part) => {
           if (!part || !/\{\s*data_sop\s*\}/i.test(part)) return part;
-          if (/^(\r?\n|<\/?(?:p|li|div|tr|h[1-6])\b[^>]*>|<br\s*\/?>)$/i.test(part)) return part;
-          const resolved = resolveSopFromContext(context, part, sectionHint);
-          if (!resolved) return part;
-          return part.replace(SOP_PLACEHOLDER_RE, () => resolved);
+          if (SOP_LINE_DELIM_RE.test(part)) return part;
+          return part.replace(SOP_PLACEHOLDER_RE, (match) => {
+            const idx = occurrenceOffset + occurrence;
+            occurrence += 1;
+            const picked = String(listSelections[idx] ?? '').trim();
+            if (picked) return picked;
+            const resolved = resolveSopFromContext(context, part, sectionHint);
+            return resolved || match;
+          });
         })
         .join('');
     }

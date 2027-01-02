@@ -3,6 +3,8 @@ import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { BatchProgress } from '../batch/BatchProgress';
 import { BatchStatusBadge } from '../batch/BatchStatusBadge';
+import { BatchPdfPreviewButton } from './BatchPdfPreviewButton';
+import { useAuth } from '../../features/auth/AuthContext';
 import { cn } from '../../lib/utils';
 import type { BatchDetail, BatchStatus } from '../../types';
 
@@ -48,6 +50,7 @@ export function StageShell({
 }: Props) {
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
   // Read the batch the stage page already loaded (useStage caches ['batch', batchId]).
   const batch = queryClient.getQueryData<BatchDetail>(['batch', batchId]);
   const processStages = batch?.processStages ?? [];
@@ -100,14 +103,23 @@ export function StageShell({
                 {productName ?? '—'}
               </p>
             </div>
-            {status && (
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                  Status
-                </span>
-                <BatchStatusBadge status={status} />
-              </div>
-            )}
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {hasPermission('pdf:generate') && (
+                <BatchPdfPreviewButton
+                  batchId={batchId}
+                  batchNo={batchNo ?? batch?.batchNo}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-50"
+                />
+              )}
+              {status && (
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Status
+                  </span>
+                  <BatchStatusBadge status={status} />
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

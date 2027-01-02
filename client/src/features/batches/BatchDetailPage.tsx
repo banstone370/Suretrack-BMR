@@ -7,6 +7,7 @@ import { BatchBmrPanel } from './BatchBmrPanel';
 import { BatchStatusBadge } from '../../components/batch/BatchStatusBadge';
 import { ProcessTimeline } from '../../components/batch/ProcessTimeline';
 import { CustomSectionsPanel } from '../../components/batch/CustomSectionsPanel';
+import { BatchPdfPreviewButton } from '../../components/batch/BatchPdfPreviewButton';
 import { downloadBatchPdf } from '../audit/AuditLogsPage';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../../lib/api';
@@ -229,6 +230,9 @@ export function BatchDetailPage() {
             </div>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
               <BatchStatusBadge status={b.status} />
+              {hasPermission('pdf:generate') && (
+                <BatchPdfPreviewButton batchId={batchId!} batchNo={b.batchNo} />
+              )}
               {hasPermission('pdf:generate') && (
                 <button
                   type="button"

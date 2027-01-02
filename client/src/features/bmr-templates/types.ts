@@ -23,8 +23,10 @@ export interface BmrSection {
   hidden?: boolean;
   pageBreakBefore?: boolean;
   instructions?: string;
-  /** Selected SOP section value used to replace {data_sop} in section instructions. */
+  /** Legacy single SOP source applied to every {data_sop} in section instructions. */
   sopSelection?: string;
+  /** Per-occurrence SOP sources for each {data_sop} in section instructions. */
+  sopSelections?: string[];
   background?: string;
   padding?: number;
   condition?: { field: string; operator: string; value?: string };

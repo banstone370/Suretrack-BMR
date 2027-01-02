@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, FileText, Lock } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatDate } from '../../lib/utils';
 import type { BatchDetail } from '../../types';
-import { buildBatchDataContext, resolveBmrText } from '../bmr-templates/resolve';
+import { buildBatchDataContext, fieldSopSelections, resolveBmrText } from '../bmr-templates/resolve';
 import {
   IMAGE_TYPES,
   SIGNATURE_TYPES,
@@ -152,10 +152,10 @@ export function BatchBmrPanel({ batch }: { batch: BatchDetail; sectionId?: strin
                     return (
                       <p key={el.id} className="flex gap-2">
                         <span className="shrink-0 font-medium text-slate-600">
-                          {resolveBmrText(String(el.props?.label || el.type), ctx, undefined, el.props?.sopSelection)}:
+                          {resolveBmrText(String(el.props?.label || el.type), ctx, undefined, fieldSopSelections(el.props, 'label'))}:
                         </span>
                         <span className="text-ink">
-                          {resolveBmrText(yesNo(raw), ctx, undefined, el.props?.sopSelection)}
+                          {resolveBmrText(yesNo(raw), ctx, undefined, el.props?.sopSelection as string | undefined)}
                         </span>
                       </p>
                     );
