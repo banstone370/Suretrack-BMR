@@ -14,11 +14,11 @@ import { formatDate } from '../../lib/utils';
 import type { ApiResponse, BatchDetail, ProcessStage, UserOption } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import {
-  buildSignatureSequence,
   cleanBmrData,
   errMessage,
   isManualTable,
   isTemplateAssignedRole,
+  resolveSectionSignatureBindings,
   roleDisplayLabel,
   roleLabelOf,
   sectionElements,
@@ -310,8 +310,8 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     (sectionDef as { sopSelection?: string } | undefined)?.sopSelection,
   );
   const layoutElements = (sectionDef?.elements ?? []) as SnapEl[];
-  const signatureSeq = useMemo(
-    () => buildSignatureSequence(layoutElements, roles),
+  const signatureBindings = useMemo(
+    () => resolveSectionSignatureBindings(layoutElements, roles),
     [layoutElements, roles],
   );
   const manualTables = useMemo(() => elements.filter(isManualTable), [elements]);
@@ -475,16 +475,28 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
 
   const setField = (id: string, value: unknown) => setData((prev) => ({ ...prev, [id]: value }));
 
-  const canSignRole = (roleId: string): boolean => {
-    if (locked || !isCurrentStage || isComplete || !roles.some((r) => r.id === roleId)) return false;
-    if (roleSig(roleId)?.name) return false;
+  const signDisabledReason = (roleId: string): string => {
+    const role = roles.find((r) => r.id === roleId);
+    if (!role) return 'This sign-off role is not configured for the section.';
+    const label = roleDisplayLabel(roles, role.id);
+    if (roleSig(roleId)?.name) return `${label} has already signed this section.`;
+    if (isComplete) return 'This section is complete. Reopen the stage to change signatures.';
+    if (locked) return 'This batch is locked and cannot be signed.';
+    if (!isCurrentStage) return 'This is not the current stage. Complete earlier stages first.';
     const idx = roles.findIndex((r) => r.id === roleId);
-    if (idx < 0) return false;
-    const earlierSigned = roles.slice(0, idx).every((r) => Boolean(roleSig(r.id)?.name));
-    if (!earlierSigned) return false;
-    if (roles.slice(idx + 1).some((r) => Boolean(roleSig(r.id)?.name))) return false;
-    return isAdmin || roleAssignedId(roleId) === user?.id;
+    const earlier = roles.slice(0, idx).find((r) => !roleSig(r.id)?.name);
+    if (earlier) return `${roleDisplayLabel(roles, earlier.id)} must sign this section first.`;
+    if (roles.slice(idx + 1).some((r) => Boolean(roleSig(r.id)?.name))) {
+      return 'A later sign-off role has already signed this section.';
+    }
+    if (!(isAdmin || roleAssignedId(roleId) === user?.id)) {
+      return `Only the assigned ${label} user or an administrator can sign this role.`;
+    }
+    return '';
   };
+
+  const canSignRole = (roleId: string): boolean =>
+    roles.some((r) => r.id === roleId) && signDisabledReason(roleId) === '';
 
   const etoSelection =
     data.__etoBatch && typeof data.__etoBatch === 'object'
@@ -675,26 +687,34 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 ) : (
                   <p className="text-[11px] text-muted">No signature recorded yet.</p>
                 )}
-                {canSignRole(role.id) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErr('');
-                      setSignRole(role.id);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-accent-600 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-accent-700 hover:bg-accent-50"
-                  >
-                    <UserCheck size={12} /> Sign as {label}
-                  </button>
-                )}
-                {!canSignRole(role.id) && !sig?.name && !isComplete && (
-                  <p className="text-[10px] text-muted">
-                    {waitingForPrevious
-                      ? `${previousLabel} must sign this section first. ${label} can then review, sign or throw it back.`
-                      : isAdmin
-                        ? ''
-                        : `Only the assigned ${label} user or an administrator can sign this role.`}
-                  </p>
+                {!sig?.name && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!canSignRole(role.id)}
+                      title={
+                        canSignRole(role.id)
+                          ? `Sign as ${label}`
+                          : signDisabledReason(role.id)
+                      }
+                      onClick={() => {
+                        if (!canSignRole(role.id)) return;
+                        setErr('');
+                        setSignRole(role.id);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-accent-600 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400 disabled:hover:bg-slate-50"
+                    >
+                      <UserCheck size={12} /> Sign as {label}
+                    </button>
+                    {!canSignRole(role.id) && !isComplete && (
+                      <p className="text-[10px] text-muted">
+                        {signDisabledReason(role.id)}
+                        {waitingForPrevious
+                          ? ` ${label} can then review, sign or throw it back.`
+                          : ''}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             );
@@ -815,7 +835,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               sectionHint={sectionHint}
               data={data}
               roles={roles}
-              signatureSeq={signatureSeq}
+              signatureBindings={signatureBindings}
               editable={editable}
               dateBounds={dateBounds}
               setField={setField}
@@ -825,6 +845,12 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
                 upload.mutate({ elementId: el.id, file });
               }}
               uploadingElementId={upload.isPending ? upload.variables?.elementId : undefined}
+              canSignRole={canSignRole}
+              signDisabledReason={signDisabledReason}
+              onSignRole={(roleId) => {
+                setErr('');
+                setSignRole(roleId);
+              }}
             />
           </div>
         )}

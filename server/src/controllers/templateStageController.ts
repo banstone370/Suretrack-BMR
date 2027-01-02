@@ -26,9 +26,8 @@ import {
 } from '../services/etoStockService.js';
 import {
   defaultSignRoleLabel,
-  isSignatureTableColumnDef,
-  signatureRoleForColumn,
-  signatureRoleForElement,
+  resolveSectionSignatureBindings,
+  type SectionSignatureBindings,
   type SignRoleDef,
 } from '../services/bmrSignRoles.js';
 import { hasPermission } from '../workflow/permissions.js';
@@ -142,11 +141,15 @@ function collectElements(elements: AnyEl[] | undefined, out: AnyEl[]) {
   }
 }
 
-function sectionElements(batch: IBatch, sectionId: string): AnyEl[] {
+function sectionLayoutElements(batch: IBatch, sectionId: string): AnyEl[] {
   const snap = batch.bmrTemplateSnapshot as { document?: { sections?: AnyEl[] } } | undefined;
   const section = (snap?.document?.sections ?? []).find((s) => String(s?.id ?? '') === sectionId);
+  return Array.isArray(section?.elements) ? (section!.elements as AnyEl[]) : [];
+}
+
+function sectionElements(batch: IBatch, sectionId: string): AnyEl[] {
   const out: AnyEl[] = [];
-  collectElements(section?.elements, out);
+  collectElements(sectionLayoutElements(batch, sectionId), out);
   return out;
 }
 
@@ -154,9 +157,39 @@ function roleLabelOf(section: { signRoles?: SignRoleDef[] }, roleId: string): st
   return section.signRoles?.find((r) => r.id === roleId)?.label || defaultSignRoleLabel(roleId);
 }
 
-/** Resolve which configured sign-off role a signature element belongs to. */
-function signatureRoleOf(el: AnyEl, roles: SignRoleDef[]): string | null {
-  return signatureRoleForElement(el, roles);
+function sectionSignatureBindings(
+  batch: IBatch,
+  sectionId: string,
+  roles: SignRoleDef[],
+): SectionSignatureBindings {
+  return resolveSectionSignatureBindings(sectionLayoutElements(batch, sectionId), roles);
+}
+
+function boundElementRole(bindings: SectionSignatureBindings, el: AnyEl): string | null {
+  return bindings.elementRoles[String(el?.id ?? '')] ?? null;
+}
+
+function boundColumnRole(
+  bindings: SectionSignatureBindings,
+  tableId: string,
+  col: Record<string, any>,
+): string | null {
+  const map = bindings.columnRoles[tableId];
+  if (!map) return null;
+  const byId = col?.id !== undefined && col?.id !== null ? map[String(col.id)] : undefined;
+  if (byId) return byId;
+  const byKey = col?.key !== undefined && col?.key !== null ? map[String(col.key)] : undefined;
+  return byKey ?? null;
+}
+
+function isSignatureColumnDef(
+  col: Record<string, any>,
+  bindings: SectionSignatureBindings,
+  tableId: string,
+): boolean {
+  const type = String(col?.type ?? '').trim();
+  if (SIGNATURE_TYPES.has(type)) return true;
+  return boundColumnRole(bindings, tableId, col) !== null;
 }
 
 function isAdmin(user: AuthUser) {
@@ -283,10 +316,6 @@ function normalizeTableRows(rows: unknown): Array<Record<string, any>> {
   );
 }
 
-function isSignatureColumnDef(col: Record<string, any>, roles: SignRoleDef[]): boolean {
-  return isSignatureTableColumnDef(col, roles);
-}
-
 function rowsFromColumnMatches(props: Record<string, any>, col: Record<string, any>): boolean {
   const source = String(props?.rowsFromColumn ?? '').trim();
   if (!source) return false;
@@ -328,6 +357,7 @@ function sanitizeSectionData(
   // details. Only template element ids are copied below; the canonical
   // selection is reconciled separately against EtoCartridge stock.
   const roles = section.signRoles ?? [];
+  const bindings = sectionSignatureBindings(batch, section.sectionId, roles);
   for (const el of sectionElements(batch, section.sectionId)) {
     const props = el.props ?? {};
     const id = String(el.id);
@@ -365,7 +395,7 @@ function sanitizeSectionData(
         for (const col of colDefs) {
           const key = String(col.key ?? '');
           if (!key) continue;
-          if (isSignatureColumnDef(col, roles)) {
+          if (isSignatureColumnDef(col, bindings, id)) {
             // Signer columns are written only by role sign-off.
             const previous = existingRows?.[rowIndex]?.[key];
             if (previous !== undefined) row[key] = previous;
@@ -405,6 +435,7 @@ function missingRequiredEntries(batch: IBatch, sectionId: string): string[] {
   const bmrData = (batch.bmrData ?? {}) as Record<string, any>;
   const section = findSection(batch, sectionId);
   const roles = section?.signRoles ?? [];
+  const bindings = sectionSignatureBindings(batch, sectionId, roles);
   const missing: string[] = [];
   for (const el of sectionElements(batch, sectionId)) {
     const props = el.props ?? {};
@@ -444,9 +475,7 @@ function missingRequiredEntries(batch: IBatch, sectionId: string): string[] {
       (c: any) =>
         c?.required === true &&
         c.type !== 'calculated' &&
-        c.type !== 'signature' &&
-        !SIGNATURE_TYPES.has(String(c.type ?? '')) &&
-        columnSignatureRole(c, roles) === null,
+        !isSignatureColumnDef(c, bindings, String(el.id)),
     );
     if (requiredCols.length === 0) continue;
     const resolved = resolveTable(el, {}, bmrData);
@@ -483,21 +512,19 @@ function assertRequiredEntriesComplete(batch: IBatch, sectionId: string, action:
   }
 }
 
-/** Match table columns whose key/label explicitly refers to one of the section's roles. */
-function columnSignatureRole(col: Record<string, any>, roles: SignRoleDef[]): string | null {
-  return signatureRoleForColumn(col, roles);
-}
-
+/** Table columns bound to the given sign-off role in the section signature sequence. */
 function tableSignatureColumns(batch: IBatch, sectionId: string, roles: SignRoleDef[], roleId: string) {
+  const bindings = sectionSignatureBindings(batch, sectionId, roles);
   const out: Array<{ tableId: string; columns: Array<Record<string, any>> }> = [];
   for (const el of sectionElements(batch, sectionId)) {
     if (el.type !== 'table') continue;
     const source = String(el.props?.dataSource ?? 'manual').trim() || 'manual';
     if (source !== 'manual') continue;
+    const tableId = String(el.id);
     const cols = (Array.isArray(el.props?.columns) ? el.props.columns : []).filter(
-      (c: any) => columnSignatureRole(c, roles) === roleId,
+      (c: any) => boundColumnRole(bindings, tableId, c) === roleId,
     );
-    if (cols.length > 0) out.push({ tableId: String(el.id), columns: cols });
+    if (cols.length > 0) out.push({ tableId, columns: cols });
   }
   return out;
 }
@@ -585,12 +612,13 @@ function mirrorRoleSignature(
   sig: Record<string, any>,
 ) {
   const roles = section.signRoles;
+  const bindings = sectionSignatureBindings(batch, sectionId, roles);
   const elements = sectionElements(batch, sectionId);
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
   for (const el of elements) {
     if (!SIGNATURE_TYPES.has(String(el.type))) continue;
-    if (signatureRoleOf(el, roles) !== roleId) continue;
+    if (boundElementRole(bindings, el) !== roleId) continue;
     data[el.id] = {
       ...sig,
       signatureRole: roleId,
@@ -614,12 +642,13 @@ function clearRoleSignature(
   roleId: string,
 ) {
   const roles = section.signRoles;
+  const bindings = sectionSignatureBindings(batch, sectionId, roles);
   const elements = sectionElements(batch, sectionId);
   const data = { ...((batch.bmrData ?? {}) as Record<string, any>) };
   let changed = false;
   for (const el of elements) {
     if (!SIGNATURE_TYPES.has(String(el.type))) continue;
-    if (signatureRoleOf(el, roles) !== roleId) continue;
+    if (boundElementRole(bindings, el) !== roleId) continue;
     if (data[el.id] !== undefined) {
       delete data[el.id];
       changed = true;

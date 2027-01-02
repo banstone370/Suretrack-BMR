@@ -6,6 +6,7 @@ import {
   Plus,
   QrCode as QrIcon,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { formatDate } from '../../lib/utils';
@@ -25,12 +26,10 @@ import {
   isManualField,
   isManualTable,
   isRowsFromColumnMatch,
-  isSignatureTableColumn,
   numberedSignatureLabel,
   resolveTableView,
   roleDisplayLabel,
-  signatureRoleOf,
-  type SignatureSequence,
+  type SectionSignatureBindings,
   type SignRole,
   type SnapEl,
 } from './bmrSectionUtils';
@@ -45,12 +44,15 @@ interface BmrStageLayoutBase {
   sectionHint: string;
   data: Record<string, any>;
   roles: SignRole[];
-  signatureSeq: SignatureSequence;
+  signatureBindings: SectionSignatureBindings;
   editable: boolean;
   dateBounds: BmrStageDateBounds;
   setField: (id: string, value: unknown) => void;
   onUploadImage: (el: SnapEl, file: File) => void;
   uploadingElementId?: string;
+  canSignRole: (roleId: string) => boolean;
+  signDisabledReason: (roleId: string) => string;
+  onSignRole: (roleId: string) => void;
 }
 
 export interface BmrStageLayoutProps extends BmrStageLayoutBase {
@@ -463,10 +465,13 @@ function LayoutTable({
   sectionHint,
   data,
   roles,
-  signatureSeq,
+  signatureBindings,
   editable,
   dateBounds,
   setField,
+  canSignRole,
+  signDisabledReason,
+  onSignRole,
 }: LayoutElementProps) {
   const p = el.props ?? {};
   const view = resolveTableView(el, data[el.id], ctx);
@@ -488,7 +493,15 @@ function LayoutTable({
   const colDefs: Array<Record<string, any>> = Array.isArray(p.columns) ? p.columns : [];
   const findColumnDef = (c: { id?: string; key?: string }) =>
     colDefs.find((pc) => String(pc.key) === String(c.key) || String(pc.id) === String(c.id));
-  const seqMap = signatureSeq.columns[String(el.id)] ?? {};
+  const tableId = String(el.id);
+  const seqMap = signatureBindings.sequence.columns[tableId] ?? {};
+  const roleMap = signatureBindings.columnRoles[tableId] ?? {};
+  const boundColumnRole = (c: { id?: string; key?: string }): string | null =>
+    roleMap[String(c.id ?? '')] ?? roleMap[String(c.key ?? '')] ?? null;
+  const isSignatureColumn = (c: { id?: string; key?: string }, type: unknown): boolean => {
+    const colType = String(type ?? '').trim();
+    return colType === 'signature' || SIGNATURE_TYPES.has(colType) || boundColumnRole(c) !== null;
+  };
   const headerMerged = new Set<number>();
   for (const m of headerMerges) for (let c = m.col + 1; c < m.col + m.colSpan; c += 1) headerMerged.add(c);
 
@@ -553,7 +566,8 @@ function LayoutTable({
                   label: columnDef?.label ?? c.label,
                   type: columnDef?.type ?? c.type,
                 };
-                const autoFilled = !c.isRowNumber && isSignatureTableColumn(columnMeta, roles);
+                const autoFilled =
+                  !c.isRowNumber && isSignatureColumn(columnMeta, columnMeta.type);
                 const fixedColumn = hasFixedDefault(columnDef) || isRowsFromColumnMatch(p, columnMeta);
                 const seqNo = c.isRowNumber ? 0 : seqMap[c.id] ?? seqMap[c.key] ?? 0;
                 const headerLabel = numberedSignatureLabel(seqNo, c.label);
@@ -620,13 +634,21 @@ function LayoutTable({
                       label: columnDef?.label ?? c.label,
                       type: columnDef?.type ?? c.type,
                     };
-                    const autoFilled = isSignatureTableColumn(columnMeta, roles);
+                    const autoFilled = isSignatureColumn(columnMeta, columnMeta.type);
+                    const boundRoleId = boundColumnRole(columnMeta);
                     const generatedColumn = isRowsFromColumnMatch(p, columnMeta);
                     const fixedColumn = generatedColumn || hasFixedDefault(columnDef);
                     const isFilledSignature =
                       val && typeof val === 'object' && ('name' in val || 'signedAt' in val);
 
                     if (autoFilled || isFilledSignature) {
+                      const roleLabel = boundRoleId ? roleDisplayLabel(roles, boundRoleId) : '';
+                      const canSign = boundRoleId ? canSignRole(boundRoleId) : false;
+                      const disabledTitle = boundRoleId
+                        ? canSign
+                          ? `Sign as ${roleLabel}`
+                          : signDisabledReason(boundRoleId)
+                        : 'No sign-off role is mapped to this column';
                       return (
                         <td key={c.id} colSpan={merge?.colSpan} style={{ ...cellStyle, padding: 4 }}>
                           {isFilledSignature ? (
@@ -646,12 +668,22 @@ function LayoutTable({
                               ) : null}
                             </span>
                           ) : (
-                            <span
-                              title="Auto-filled when the assigned role signs off"
-                              className="block px-1.5 py-1 text-[10px] text-muted"
-                            >
-                              —
-                            </span>
+                            <div className="space-y-0.5">
+                              <button
+                                type="button"
+                                disabled={!boundRoleId || !canSign}
+                                title={disabledTitle}
+                                onClick={() => {
+                                  if (boundRoleId && canSign) onSignRole(boundRoleId);
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-accent-600 bg-white px-1.5 py-0.5 text-[9.5px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-white"
+                              >
+                                <UserCheck size={10} /> Sign
+                              </button>
+                              {roleLabel && (
+                                <span className="block truncate text-[8.5px] text-muted">{roleLabel}</span>
+                              )}
+                            </div>
                           )}
                         </td>
                       );
@@ -964,7 +996,10 @@ function LayoutSignature({
   sectionHint,
   data,
   roles,
-  signatureSeq,
+  signatureBindings,
+  canSignRole,
+  signDisabledReason,
+  onSignRole,
 }: LayoutElementProps) {
   const p = el.props ?? {};
   const compact = el.type === 'designation' || el.type === 'approvalDate';
@@ -987,13 +1022,15 @@ function LayoutSignature({
       hasValue: Boolean(name || signedAt),
     };
   }
-  const roleId = signatureRoleOf(el, roles);
+  const roleId = signatureBindings.elementRoles[String(el.id ?? '')] ?? null;
   const baseLabel =
     String(resolveBmrText(p.label ?? '', ctx, sectionHint, p.sopSelection)).trim() ||
     sig.label ||
     SIG_DEFAULT_LABELS[el.type] ||
     'Signature';
-  const label = compact ? baseLabel : numberedSignatureLabel(signatureSeq.elements[el.id], baseLabel);
+  const label = compact
+    ? baseLabel
+    : numberedSignatureLabel(signatureBindings.sequence.elements[el.id], baseLabel);
   const width = `${Math.min(100, Math.max(15, Number(p.width ?? 100)))}%`;
 
   if (compact) {
@@ -1010,6 +1047,12 @@ function LayoutSignature({
   }
 
   const pendingRole = roleId ? roleDisplayLabel(roles, roleId) : '';
+  const canSign = roleId ? canSignRole(roleId) : false;
+  const signTitle = roleId
+    ? canSign
+      ? `Sign as ${pendingRole}`
+      : signDisabledReason(roleId)
+    : 'No sign-off role is mapped to this signature block';
   return (
     <div
       style={{
@@ -1058,6 +1101,17 @@ function LayoutSignature({
             {pendingRole && (
               <div className="mt-1 text-[8.5px] italic text-slate-400">Pending sign-off: {pendingRole}</div>
             )}
+            <button
+              type="button"
+              disabled={!roleId || !canSign}
+              title={signTitle}
+              onClick={() => {
+                if (roleId && canSign) onSignRole(roleId);
+              }}
+              className="mt-1.5 inline-flex items-center gap-1 rounded border border-accent-600 bg-white px-2 py-1 text-[9.5px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-white"
+            >
+              <UserCheck size={10} /> Sign{pendingRole ? ` as ${pendingRole}` : ''}
+            </button>
           </>
         )}
       </div>

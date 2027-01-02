@@ -84,25 +84,37 @@ export function normalizeRoleText(value: string): string {
   return String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
-/**
- * Resolve which configured sign-off role a signature element belongs to.
- * Explicit role selection wins so two roles with the same label remain
- * distinguishable; label/key matching is the backwards-compatible fallback.
- */
-export function signatureRoleOf(el: SnapEl, roles: SignRole[]): string | null {
-  const explicit = String(el?.props?.signatureRole ?? '').trim().toUpperCase();
-  if (explicit) {
-    const match = roles.find((r) => r.id.toUpperCase() === explicit);
-    if (match) return match.id;
-  }
-  const label = String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
-  const norm = normalizeRoleText(label);
-  if (!norm) return null;
-  const exact = roles.find((r) => normalizeRoleText(r.label) === norm);
-  if (exact) return exact.id;
-  const idMatch = roles.find((r) => normalizeRoleText(r.id.replace(/^ROLE_/, '')) === norm);
-  if (idMatch) return idMatch.id;
-  // Legacy fallback for templates saved before roles were configurable.
+function elementLabelText(el: SnapEl): string {
+  return String(el?.props?.label ?? el?.props?.roleLabel ?? el?.props?.title ?? '');
+}
+
+function columnLabelText(col: { key?: string; label?: string }): string {
+  return `${String(col?.key ?? '')} ${String(col?.label ?? '')}`;
+}
+
+function elementRoleCandidates(el: SnapEl, roles: SignRole[]): SignRole[] {
+  const norm = normalizeRoleText(elementLabelText(el));
+  if (!norm) return [];
+  const exact = roles.filter((r) => normalizeRoleText(r.label) === norm);
+  if (exact.length > 0) return exact;
+  return roles.filter((r) => normalizeRoleText(r.id.replace(/^ROLE_/, '')) === norm);
+}
+
+function columnRoleCandidates(
+  col: { key?: string; label?: string; id?: string },
+  roles: SignRole[],
+): SignRole[] {
+  const hay = normalizeRoleText(columnLabelText(col));
+  if (!hay) return [];
+  return roles.filter((role) => {
+    const label = normalizeRoleText(role.label);
+    const idText = normalizeRoleText(role.id.replace(/^ROLE_/, ''));
+    return Boolean((label && hay.includes(label)) || (idText && hay.includes(idText)));
+  });
+}
+
+function legacyElementRole(el: SnapEl, roles: SignRole[]): string | null {
+  const label = elementLabelText(el);
   if (roles.some((r) => r.id === 'CHECKED_BY') && /check|verif|\bqa\b|quality|approv|authoriz/i.test(label)) {
     return roles.find((r) => r.id === 'CHECKED_BY')!.id;
   }
@@ -110,6 +122,59 @@ export function signatureRoleOf(el: SnapEl, roles: SignRole[]): string | null {
     return roles.find((r) => r.id === 'DONE_BY')!.id;
   }
   return null;
+}
+
+function legacyColumnRole(
+  col: { key?: string; label?: string },
+  roles: SignRole[],
+): string | null {
+  const raw = columnLabelText(col).toLowerCase();
+  if (roles.some((r) => r.id === 'CHECKED_BY') && /(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(raw)) {
+    return roles.find((r) => r.id === 'CHECKED_BY')!.id;
+  }
+  if (roles.some((r) => r.id === 'DONE_BY') && /(^|[\s_])done[\s_]+by([\s_]|$)/.test(raw)) {
+    return roles.find((r) => r.id === 'DONE_BY')!.id;
+  }
+  return null;
+}
+
+/**
+ * Pick the sign-off role for one signature occurrence. Matches the server
+ * helper: stale explicit IDs yield to label matches, and earlier occurrences
+ * claim matching roles in workflow order so duplicate labels resolve in turn.
+ */
+function chooseRole(
+  explicitRaw: unknown,
+  candidates: SignRole[],
+  roles: SignRole[],
+  used: Set<string>,
+  legacy: () => string | null,
+): string | null {
+  const explicitId = String(explicitRaw ?? '').trim().toUpperCase();
+  const explicitRole = explicitId
+    ? roles.find((r) => r.id.toUpperCase() === explicitId)
+    : undefined;
+  if (explicitRole) {
+    const explicitMatchesLabel = candidates.some((r) => r.id === explicitRole.id);
+    if (explicitMatchesLabel || candidates.length === 0) return explicitRole.id;
+  }
+  if (candidates.length > 0) {
+    const unused = candidates.find((r) => !used.has(r.id));
+    return (unused ?? candidates[0]).id;
+  }
+  if (explicitRole) return explicitRole.id;
+  return legacy();
+}
+
+/** Resolve which configured sign-off role a signature element belongs to. */
+export function signatureRoleOf(el: SnapEl, roles: SignRole[]): string | null {
+  return chooseRole(
+    el?.props?.signatureRole,
+    elementRoleCandidates(el, roles),
+    roles,
+    new Set(),
+    () => legacyElementRole(el, roles),
+  );
 }
 
 export function roleLabelOf(roles: SignRole[], roleId: string): string {
@@ -160,32 +225,18 @@ export function isSignatureTableColumn(
   return columnRoleId(col, roles) !== null;
 }
 
-/** Match a table column to a configured role id (explicit signatureRole first). */
+/** Match a table column to a configured role id. */
 export function columnRoleId(
   col: { id?: string; key?: string; label?: string; signatureRole?: string },
   roles: SignRole[],
 ): string | null {
-  const explicit = String(col?.signatureRole ?? '').trim().toUpperCase();
-  if (explicit) {
-    const match = roles.find((r) => r.id.toUpperCase() === explicit);
-    if (match) return match.id;
-  }
-  const text = `${String(col?.key ?? '')} ${String(col?.label ?? '')}`;
-  const hay = normalizeRoleText(text);
-  for (const role of roles) {
-    const label = normalizeRoleText(role.label);
-    const idText = normalizeRoleText(role.id.replace(/^ROLE_/, ''));
-    if (label && hay.includes(label)) return role.id;
-    if (idText && hay.includes(idText)) return role.id;
-  }
-  const raw = text.toLowerCase();
-  if (roles.some((r) => r.id === 'CHECKED_BY') && /(^|[\s_])checked?[\s_]+by([\s_]|$)/.test(raw)) {
-    return roles.find((r) => r.id === 'CHECKED_BY')!.id;
-  }
-  if (roles.some((r) => r.id === 'DONE_BY') && /(^|[\s_])done[\s_]+by([\s_]|$)/.test(raw)) {
-    return roles.find((r) => r.id === 'DONE_BY')!.id;
-  }
-  return null;
+  return chooseRole(
+    col?.signatureRole,
+    columnRoleCandidates(col, roles),
+    roles,
+    new Set(),
+    () => legacyColumnRole(col, roles),
+  );
 }
 
 export interface SignatureSequence {
@@ -196,12 +247,27 @@ export interface SignatureSequence {
   count: number;
 }
 
+export interface SectionSignatureBindings {
+  sequence: SignatureSequence;
+  /** Signature element id -> resolved sign-off role id. */
+  elementRoles: Record<string, string>;
+  /** Table element id -> (column id/key -> resolved sign-off role id). */
+  columnRoles: Record<string, Record<string, string>>;
+}
+
 /**
- * Walk a section's elements in visual layout order and number every signature
- * occurrence. Mirrors server/src/services/bmrSignRoles.ts buildSignatureSequence.
+ * Walk a section's elements in visual layout order, numbering every signature
+ * occurrence and resolving the sign-off role for each one. Mirrors
+ * server/src/services/bmrSignRoles.ts resolveSectionSignatureBindings.
  */
-export function buildSignatureSequence(elements: SnapEl[] | undefined, roles: SignRole[]): SignatureSequence {
-  const out: SignatureSequence = { elements: {}, columns: {}, count: 0 };
+export function resolveSectionSignatureBindings(
+  elements: SnapEl[] | undefined,
+  roles: SignRole[],
+): SectionSignatureBindings {
+  const sequence: SignatureSequence = { elements: {}, columns: {}, count: 0 };
+  const elementRoles: Record<string, string> = {};
+  const columnRoles: Record<string, Record<string, string>> = {};
+  const used = new Set<string>();
   const visit = (list: SnapEl[] | undefined) => {
     for (const el of list ?? []) {
       if (!el || typeof el !== 'object') continue;
@@ -220,22 +286,58 @@ export function buildSignatureSequence(elements: SnapEl[] | undefined, roles: Si
           ? (el.props!.columns as Array<Record<string, any>>)
           : [];
         for (const col of cols) {
-          if (!isSignatureTableColumn(col, roles)) continue;
-          out.count += 1;
-          if (!out.columns[tableId]) out.columns[tableId] = {};
-          if (col.id !== undefined && col.id !== null) out.columns[tableId][String(col.id)] = out.count;
-          if (col.key !== undefined && col.key !== null) out.columns[tableId][String(col.key)] = out.count;
+          const colType = String(col?.type ?? '').trim();
+          const typedSignature = colType === 'signature' || NUMBERED_SIGNATURE_TYPES.has(colType);
+          const roleId = chooseRole(
+            col?.signatureRole,
+            columnRoleCandidates(col, roles),
+            roles,
+            used,
+            () => legacyColumnRole(col, roles),
+          );
+          if (!typedSignature && !roleId) continue;
+          sequence.count += 1;
+          if (!sequence.columns[tableId]) sequence.columns[tableId] = {};
+          if (!columnRoles[tableId]) columnRoles[tableId] = {};
+          if (col.id !== undefined && col.id !== null) {
+            sequence.columns[tableId][String(col.id)] = sequence.count;
+            if (roleId) columnRoles[tableId][String(col.id)] = roleId;
+          }
+          if (col.key !== undefined && col.key !== null) {
+            sequence.columns[tableId][String(col.key)] = sequence.count;
+            if (roleId) columnRoles[tableId][String(col.key)] = roleId;
+          }
+          if (roleId) used.add(roleId);
         }
         continue;
       }
       if (NUMBERED_SIGNATURE_TYPES.has(type)) {
-        out.count += 1;
-        out.elements[String(el.id ?? '')] = out.count;
+        sequence.count += 1;
+        const elId = String(el.id ?? '');
+        sequence.elements[elId] = sequence.count;
+        const roleId = chooseRole(
+          el?.props?.signatureRole,
+          elementRoleCandidates(el, roles),
+          roles,
+          used,
+          () => legacyElementRole(el, roles),
+        );
+        if (roleId) {
+          elementRoles[elId] = roleId;
+          used.add(roleId);
+        }
       }
     }
   };
   visit(elements);
-  return out;
+  return { sequence, elementRoles, columnRoles };
+}
+
+export function buildSignatureSequence(
+  elements: SnapEl[] | undefined,
+  roles: SignRole[],
+): SignatureSequence {
+  return resolveSectionSignatureBindings(elements, roles).sequence;
 }
 
 export function numberedSignatureLabel(sequenceNo: number | undefined, label: string): string {
