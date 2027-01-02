@@ -4,7 +4,6 @@ import { writeAudit } from '../audit/auditLogger.js';
 import { Batch, IBatch } from '../models/Batch.js';
 import { EtoCartridge } from '../models/EtoCartridge.js';
 import { FinishedGood } from '../models/FinishedGood.js';
-import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import {
   BatchStatus,
@@ -16,7 +15,6 @@ import {
 import { AuthUser } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { verifyPassword } from '../utils/authTokens.js';
-import { addMonths } from '../utils/batchNo.js';
 import { hasPermission } from '../workflow/permissions.js';
 import {
   getStageDef,
@@ -525,18 +523,13 @@ function localDate(value: string): Date | null {
 }
 
 /**
- * Sterility date = the sterilization start date; expiry = sterility date +
- * product shelf life - 1 day. Both are stamped the moment the cycle starts
- * (and re-stamped if the start date is corrected) instead of at batch creation.
+ * Sterility date = the sterilization start date. Expiry is derived from the
+ * manufacturing date + product shelf life - 1 day, so it is not touched here.
  */
 async function stampSterilityDates(batch: IBatch, startDate: string) {
   const date = localDate(startDate.slice(0, 10));
   if (!date) return;
-  const product = await Product.findById(batch.productId).select('shelfLifeMonths');
-  const expiry = addMonths(date, product?.shelfLifeMonths || 60);
-  expiry.setDate(expiry.getDate() - 1);
   batch.sterilityDate = date;
-  batch.expiryDate = expiry;
 }
 
 export async function saveStage(params: {

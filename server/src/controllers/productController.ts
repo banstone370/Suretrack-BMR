@@ -6,6 +6,7 @@ import type { IBatch } from '../models/Batch.js';
 import { renderBmrPdf } from '../pdf/bmrTemplateGenerator.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { AppError, ok } from '../utils/errors.js';
+import { computeExpiryDate } from '../utils/expiry.js';
 import { DEFAULT_STAGES, updateProductSchema, updateProductTemplateSchema } from '../validators/index.js';
 
 type TemplateBody = z.infer<typeof updateProductTemplateSchema>;
@@ -567,9 +568,8 @@ export async function previewProductTemplate(req: Request, res: Response, next: 
     }
 
     const sterilityDate = new Date();
-    const expiryDate = new Date(sterilityDate);
-    expiryDate.setMonth(expiryDate.getMonth() + (product.shelfLifeMonths || 60));
-    expiryDate.setDate(expiryDate.getDate() - 1);
+    const expiryDate =
+      computeExpiryDate(sterilityDate, product.shelfLifeMonths) ?? sterilityDate;
 
     const batch = {
       batchNo: 'PREVIEW',

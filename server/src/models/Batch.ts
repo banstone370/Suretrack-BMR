@@ -27,7 +27,7 @@ export interface IBatch extends Document {
   manufacturingDate: Date;
   /** Stamped when sterilization starts (sterility date = sterilization start date). */
   sterilityDate?: Date;
-  /** Stamped with the sterility date: sterility date + shelf life - 1 day. */
+  /** Auto-calculated: manufacturingDate + product shelf life - 1 day. */
   expiryDate?: Date;
   status: BatchStatus;
   previousStatus?: BatchStatus;

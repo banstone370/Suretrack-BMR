@@ -12,6 +12,7 @@ import {
   legacySignatureModeFromRoles,
   normalizeSignRoles,
 } from './bmrSignRoles.js';
+import { computeExpiryDate } from '../utils/expiry.js';
 
 export const ELEMENT_TYPES = [
   // Text
@@ -882,7 +883,10 @@ export function buildDataContext(params: {
       batchSize: batch?.batchSize ?? '',
       manufacturingDate: formatDateValue(batch?.manufacturingDate),
       sterilityDate: formatDateValue(batch?.sterilityDate),
-      expiryDate: formatDateValue(batch?.expiryDate),
+      expiryDate: formatDateValue(
+        computeExpiryDate(batch?.manufacturingDate, product?.shelfLifeMonths) ??
+          batch?.expiryDate,
+      ),
       status: batch?.status ?? '',
       currentRevision: batch?.currentRevision ?? '',
       createdAt: formatDateValue(batch?.createdAt),

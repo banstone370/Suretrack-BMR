@@ -54,6 +54,18 @@ export function CreateBatchPage() {
   const shelfLifeMonths = selected?.shelfLifeMonths || 60;
   const shelfYears =
     shelfLifeMonths % 12 === 0 ? String(shelfLifeMonths / 12) : (shelfLifeMonths / 12).toFixed(1);
+  const expiryPreview = (() => {
+    const [y, m, d] = manufacturingDate.split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const targetMonth = m - 1 + shelfLifeMonths;
+    const targetYear = y + Math.floor(targetMonth / 12);
+    const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+    const lastDay = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+    const expiry = new Date(targetYear, normalizedMonth, Math.min(d, lastDay));
+    expiry.setDate(expiry.getDate() - 1);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(expiry.getDate())}/${pad(expiry.getMonth() + 1)}/${expiry.getFullYear()}`;
+  })();
 
   const create = useMutation({
     mutationFn: async () => {
@@ -231,7 +243,8 @@ export function CreateBatchPage() {
 
         <p className="text-xs text-muted">
           {selected ? `Shelf life: ${shelfYears} years (from product) · ` : ''}
-          Sterility date and expiry date are stamped automatically when sterilization starts.
+          {expiryPreview ? `Expiry auto-calculated: ${expiryPreview} (manufacturing date + shelf life - 1 day) · ` : ''}
+          Sterility date is stamped automatically when sterilization starts.
         </p>
 
         {error && <p className="text-sm text-danger">{error}</p>}

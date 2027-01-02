@@ -7,6 +7,7 @@ import { User } from '../models/User.js';
 import { writeAudit } from '../audit/auditLogger.js';
 import { BatchStatus } from '../types/enums.js';
 import { AppError, ok } from '../utils/errors.js';
+import { computeExpiryDate } from '../utils/expiry.js';
 import { verifyPassword } from '../utils/authTokens.js';
 import type { AuthUser } from '../types/express.js';
 import { streamBmrPdf } from '../pdf/bmrGenerator.js';
@@ -41,11 +42,14 @@ async function verifyESignature(user: AuthUser, password: string) {
   }
 }
 
-function serializeBatch(batch: InstanceType<typeof Batch>) {
+function serializeBatch(batch: InstanceType<typeof Batch>, shelfLifeMonths?: number | null) {
   const obj = batch.toObject();
   const workflow = templateWorkflow(batch);
+  const computedExpiry =
+    shelfLifeMonths !== undefined ? computeExpiryDate(batch.manufacturingDate, shelfLifeMonths) : null;
   return {
     ...obj,
+    expiryDate: computedExpiry ?? obj.expiryDate ?? null,
     id: batch.id,
     progressPercent:
       workflow.progressPercent !== null
@@ -88,6 +92,15 @@ export async function listBatches(req: Request, res: Response, next: NextFunctio
       Batch.countDocuments(filter),
     ]);
 
+    const listProducts = await Product.find({
+      _id: { $in: items.map((b) => b.productId) },
+    })
+      .select('shelfLifeMonths')
+      .lean();
+    const shelfLifeByProduct = new Map(
+      listProducts.map((p) => [String(p._id), p.shelfLifeMonths as number | undefined]),
+    );
+
     res.json(
       ok(
         items.map((b) => ({
@@ -98,7 +111,10 @@ export async function listBatches(req: Request, res: Response, next: NextFunctio
           batchSize: b.batchSize,
           manufacturingDate: b.manufacturingDate,
           sterilityDate: b.sterilityDate ?? null,
-          expiryDate: b.expiryDate ?? null,
+          expiryDate:
+            computeExpiryDate(b.manufacturingDate, shelfLifeByProduct.get(String(b.productId))) ??
+            b.expiryDate ??
+            null,
           status: b.status,
           progressPercent: (() => { const w = templateWorkflow(b); return w.progressPercent !== null ? w.progressPercent : batchProgressPercent(b.status); })(),
           createdAt: b.createdAt,
@@ -132,7 +148,8 @@ export async function getBatch(req: Request, res: Response, next: NextFunction) 
     const batch = await Batch.findById(req.params.batchId);
     if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
     await attachEffectiveTemplate(batch);
-    res.json(ok(serializeBatch(batch)));
+    const product = await Product.findById(batch.productId).select('shelfLifeMonths').lean();
+    res.json(ok(serializeBatch(batch, product?.shelfLifeMonths)));
   } catch (err) {
     next(err);
   }
@@ -177,7 +194,8 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
     }
 
     const mfgDate = new Date(manufacturingDate);
-    // Sterility & expiry dates are stamped when sterilization starts, not here.
+    // Expiry is derived from manufacturing date + product shelf life - 1 day.
+    // Sterility date is stamped when sterilization starts.
 
     const productCatalogues =
       Array.isArray(product.catalogueNos) && product.catalogueNos.length > 0
@@ -270,6 +288,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       size: chosenSize || product.size,
       batchSize,
       manufacturingDate: mfgDate,
+      expiryDate: computeExpiryDate(mfgDate, product.shelfLifeMonths) ?? undefined,
       status: BatchStatus.DRAFT,
       statusHistory: [
         {
@@ -440,7 +459,7 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       req,
     });
 
-    res.status(201).json(ok(serializeBatch(batch)));
+    res.status(201).json(ok(serializeBatch(batch, product.shelfLifeMonths)));
   } catch (err) {
     next(err);
   }
@@ -468,7 +487,10 @@ export async function updateBatchDraft(req: Request, res: Response, next: NextFu
 
     if (body.batchSize !== undefined) batch.batchSize = body.batchSize;
     if (body.manufacturingDate) batch.manufacturingDate = new Date(body.manufacturingDate);
-    if (body.expiryDate) batch.expiryDate = new Date(body.expiryDate);
+    const product = await Product.findById(batch.productId).select('shelfLifeMonths').lean();
+    const computedExpiry = computeExpiryDate(batch.manufacturingDate, product?.shelfLifeMonths);
+    if (computedExpiry) batch.expiryDate = computedExpiry;
+    else if (body.expiryDate) batch.expiryDate = new Date(body.expiryDate);
 
     await batch.save();
 
@@ -487,7 +509,7 @@ export async function updateBatchDraft(req: Request, res: Response, next: NextFu
       req,
     });
 
-    res.json(ok(serializeBatch(batch)));
+    res.json(ok(serializeBatch(batch, product?.shelfLifeMonths)));
   } catch (err) {
     next(err);
   }
@@ -703,6 +725,9 @@ export async function getBatchPdf(req: Request, res: Response, next: NextFunctio
   try {
     const batch = await Batch.findById(req.params.batchId);
     if (!batch) throw new AppError(404, 'NOT_FOUND', 'Batch not found');
+    const pdfProduct = await Product.findById(batch.productId);
+    const pdfExpiry = computeExpiryDate(batch.manufacturingDate, pdfProduct?.shelfLifeMonths);
+    if (pdfExpiry) batch.expiryDate = pdfExpiry;
 
     await writeAudit({
       actor: req.user,
@@ -725,7 +750,7 @@ export async function getBatchPdf(req: Request, res: Response, next: NextFunctio
         }
       | undefined;
     if (bmrSnap?.document) {
-      const product = await Product.findById(batch.productId);
+      const product = pdfProduct;
       const attachments = await Attachment.find({ batchId: batch._id }).sort({ createdAt: 1 }).lean();
       const result = await renderBmrDocumentPdf({
         document: bmrSnap.document,
