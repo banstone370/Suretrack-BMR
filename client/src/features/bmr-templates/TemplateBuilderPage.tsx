@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Eye,
   FileText,
   GripVertical,
@@ -135,6 +136,7 @@ export function TemplateBuilderPage() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [sheetBusy, setSheetBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
   const [assignOpen, setAssignOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -606,6 +608,28 @@ export function TemplateBuilderPage() {
     }
   }, [id, doc, notify]);
 
+  const downloadComponentSheet = useCallback(async () => {
+    if (!id || !doc) return;
+    setSheetBusy(true);
+    try {
+      const { data } = await api.post(`/bmr-templates/${id}/components-sheet`, { document: doc }, { responseType: 'blob' });
+      const safeName = (meta.name || 'BMR Template').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'BMR Template';
+      const url = URL.createObjectURL(data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeName} - Component Sheet.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      notify('ok', 'Component sheet downloaded');
+    } catch (err) {
+      notify('err', errMsg(err));
+    } finally {
+      setSheetBusy(false);
+    }
+  }, [id, doc, meta.name, notify]);
+
   const closePreview = () => {
     setPreviewUrl((old) => {
       if (old) URL.revokeObjectURL(old);
@@ -792,6 +816,9 @@ export function TemplateBuilderPage() {
           )}
           <button type="button" onClick={() => void openPreview()} disabled={previewBusy} className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-surface disabled:opacity-60">
             {previewBusy ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />} Preview
+          </button>
+          <button type="button" onClick={() => void downloadComponentSheet()} disabled={sheetBusy} className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-surface disabled:opacity-60" title="Download Excel component sheet for the current document">
+            {sheetBusy ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Component Sheet
           </button>
           {canManage && status === 'DRAFT' && (
             <button type="button" onClick={() => void submitForReview()} disabled={actionBusy} className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-60">

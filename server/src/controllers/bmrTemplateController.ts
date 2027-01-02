@@ -19,6 +19,7 @@ import { AppError, ok } from '../utils/errors.js';
 import { verifyPassword } from '../utils/authTokens.js';
 import { emptyDocument, normalizeDocument, normalizeElements, normalizeSection } from '../services/bmrDocument.js';
 import { propagateBmrTemplateToActiveBatches } from '../services/bmrTemplatePropagation.js';
+import { buildBmrComponentWorkbook, safeSheetFilename } from '../services/bmrComponentSheet.js';
 import {
   ASSET_URL_PREFIX,
   BMR_ASSET_ROOT,
@@ -949,6 +950,56 @@ export async function previewBmrTemplate(req: Request, res: Response, next: Next
     res.setHeader('Content-Disposition', 'inline; filename="BMR-template-preview.pdf"');
     res.setHeader('Cache-Control', 'no-store');
     res.end(result.buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function downloadBmrComponentSheet(req: Request, res: Response, next: NextFunction) {
+  try {
+    const template = await loadTemplateOrThrow(req.params.id);
+    const body = (req.body ?? {}) as { document?: unknown; version?: string | number };
+    let rawDocument: unknown = template.document;
+    let versionNo = template.version;
+    let revisionNo = template.revisionNo;
+    let issueNo = template.issueNo;
+    let docId = template.docId;
+    let effectiveDate: unknown = template.effectiveDate;
+    if (body.document !== undefined) {
+      rawDocument = body.document;
+    } else if (body.version !== undefined && body.version !== null && String(body.version) !== '') {
+      const version = await loadVersionByNumber(template.id, String(body.version));
+      rawDocument = version.document;
+      versionNo = version.version;
+      revisionNo = version.revisionNo;
+      issueNo = version.issueNo;
+      docId = version.docId;
+      effectiveDate = version.effectiveDate;
+    }
+    const document = normalizeDocument(rawDocument, template.name);
+    const buffer = buildBmrComponentWorkbook(
+      {
+        name: template.name,
+        description: template.description,
+        docId,
+        issueNo,
+        revisionNo,
+        effectiveDate: effectiveDate ? String(effectiveDate) : undefined,
+        status: template.status,
+        version: versionNo,
+      },
+      document,
+    );
+    const filename = safeSheetFilename(template.name);
+    const encodedFilename = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="bmr-template-components.xlsx"; filename*=UTF-8''${encodedFilename}`,
+    );
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buffer);
   } catch (err) {
     next(err);
   }

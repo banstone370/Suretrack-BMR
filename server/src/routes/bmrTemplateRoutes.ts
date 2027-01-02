@@ -58,6 +58,8 @@ router.get('/:id/versions/:version', controller.getBmrTemplateVersion);
 router.post('/:id/versions/:version/restore', canManage, controller.restoreBmrTemplateVersion);
 router.get('/:id/activity', controller.getBmrTemplateActivity);
 router.post('/:id/preview', validateBody(previewBmrTemplateSchema), controller.previewBmrTemplate);
+router.get('/:id/components-sheet', controller.downloadBmrComponentSheet);
+router.post('/:id/components-sheet', controller.downloadBmrComponentSheet);
 
 // Assignment
 router.post('/:id/assign', canManage, validateBody(assignBmrTemplateSchema), controller.assignBmrTemplate);

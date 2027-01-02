@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   Copy,
+  Download,
   Eye,
   FilePlus2,
   Layers,
@@ -68,6 +69,44 @@ export function TemplatesPage() {
       window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
       setError(errMsg(err));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const downloadComponentSheet = async (t: BmrTemplateSummary) => {
+    setError('');
+    setBusyId(t.id);
+    try {
+      const { data, headers } = await api.get(`/bmr-templates/${t.id}/components-sheet`, {
+        responseType: 'blob',
+      });
+      const disposition = String(headers['content-disposition'] ?? '');
+      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+      let filename = `${t.name} - Component Sheet.xlsx`;
+      const headerName = utf8Match ? decodeURIComponent(utf8Match[1]) : plainMatch?.[1];
+      if (headerName) filename = headerName;
+      const url = URL.createObjectURL(data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      const blob = (err as { response?: { data?: unknown } })?.response?.data;
+      let message = errMsg(err);
+      if (blob instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await blob.text()) as { error?: { message?: string } };
+          if (parsed?.error?.message) message = parsed.error.message;
+        } catch {
+          /* ignore */
+        }
+      }
+      setError(message);
     } finally {
       setBusyId('');
     }
@@ -259,6 +298,15 @@ export function TemplatesPage() {
                     title="Generate sample PDF"
                   >
                     {busy ? <Loader2 size={12} className="animate-spin" /> : <Eye size={12} />} Preview PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void downloadComponentSheet(t)}
+                    className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-surface disabled:opacity-50"
+                    title="Download Excel component sheet (section-wise components and links)"
+                  >
+                    {busy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Component Sheet
                   </button>
                   {canAssign && (
                     <button
