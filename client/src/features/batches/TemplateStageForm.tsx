@@ -314,6 +314,17 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     () => resolveSectionSignatureBindings(layoutElements, roles),
     [layoutElements, roles],
   );
+  const mappedRoleIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const id of Object.values(signatureBindings.elementRoles)) ids.add(id);
+    for (const cols of Object.values(signatureBindings.columnRoles)) {
+      for (const id of Object.values(cols)) ids.add(id);
+    }
+    return ids;
+  }, [signatureBindings]);
+  const unmappedUnsignedRoles = roles.filter(
+    (role) => !mappedRoleIds.has(role.id) && !roleSig(role.id)?.name,
+  );
   const manualTables = useMemo(() => elements.filter(isManualTable), [elements]);
   const dateBounds = useMemo<DateBounds>(() => {
     const stages = batch.processStages ?? [];
@@ -345,7 +356,6 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
     },
   });
   const userOptions = usersQuery.data ?? [];
-  const userMap = useMemo(() => new Map(userOptions.map((u) => [u.id, u])), [userOptions]);
 
   const cartridgesQuery = useQuery({
     queryKey: ['eto-cartridges'],
@@ -576,21 +586,85 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
         </div>
       )}
 
+      {unmappedUnsignedRoles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 shadow-sm">
+          <span className="text-[11px] font-semibold text-brand-950">Section sign-off:</span>
+          {unmappedUnsignedRoles.map((role) => {
+            const label = roleDisplayLabel(roles, role.id);
+            const allowed = canSignRole(role.id);
+            return (
+              <button
+                key={role.id}
+                type="button"
+                disabled={!allowed}
+                title={allowed ? `Sign as ${label}` : signDisabledReason(role.id)}
+                onClick={() => {
+                  if (!allowed) return;
+                  setErr('');
+                  setSignRole(role.id);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-accent-600 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400 disabled:hover:bg-slate-50"
+              >
+                <UserCheck size={12} /> Sign as {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {canAssign && (
+        <section className="rounded-xl border border-line bg-white p-3 shadow-sm sm:p-4">
+          <div>
+            <h2 className="text-xs font-semibold text-brand-950">Signer assignment</h2>
+            <p className="mt-0.5 text-[10.5px] text-muted">
+              Assign users for sign-off roles not locked in the BMR template. Changing an assigned signer clears an
+              existing signature for that role.
+            </p>
+          </div>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {editableAssignRoles.map((role) => (
+              <label key={role.id} className="block space-y-1">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-brand-900">
+                  {roleDisplayLabel(roles, role.id)}
+                </span>
+                <select
+                  className={inputCls}
+                  value={assignments[role.id] ?? ''}
+                  onChange={(e) =>
+                    setAssignments((prev) => ({ ...prev, [role.id]: e.target.value }))
+                  }
+                >
+                  <option value="">Unassigned (admin signs)</option>
+                  {userOptions.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {userDisplay(u)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={assign.isPending}
+              onClick={() => assign.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
+            >
+              {assign.isPending ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Save signer
+              assignment
+            </button>
+          </div>
+        </section>
+      )}
+
       <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-brand-950">Section signers &amp; e-signatures</h2>
+            <h2 className="text-sm font-semibold text-brand-950">Section entries</h2>
             <p className="mt-0.5 text-[11px] text-muted">
-              Required for this section:{' '}
-              <span className="font-semibold text-slate-700">
-                {roles.map((r) => roleDisplayLabel(roles, r.id)).join(' → ')}
-              </span>
-              .{' '}
-              {roles.length > 1
-                ? `Sign-off roles sign in sequence. Entries stay editable until the first sign-off, then become read-only; later roles can sign or throw back to ${firstRoleLabel}.`
-                : 'Mandatory fields must be completed before signing.'}{' '}
-              Administrators can sign any enabled role. Signers assigned in the BMR template are locked and cannot be
-              reassigned or unassigned from batch filling.
+              Fill the fields, tables and images for this BMR section. Changes are stored with the batch and printed in
+              the generated PDF.
             </p>
           </div>
           {canThrowback && (
@@ -611,144 +685,6 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               back to {firstRoleLabel}
             </button>
           )}
-        </div>
-
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {roles.map((role, roleIndex) => {
-            const label = roleDisplayLabel(roles, role.id);
-            const sig = roleSig(role.id);
-            const assignedId = roleAssignedId(role.id);
-            const assignedUser = userMap.get(assignedId);
-            const templateAssigned = isTemplateAssignedRole(role);
-            const waitingForPrevious =
-              roleIndex > 0 && !roles.slice(0, roleIndex).every((r) => Boolean(roleSig(r.id)?.name));
-            const previousLabel = roleIndex > 0 ? roleDisplayLabel(roles, roles[roleIndex - 1].id) : '';
-            return (
-              <div key={role.id} className="space-y-2 rounded-xl border border-line bg-surface/40 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-brand-900">{label}</p>
-                  {sig?.name ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      <CheckCircle2 size={11} /> Signed
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                      {waitingForPrevious ? `Waiting for ${previousLabel}` : 'Pending'}
-                    </span>
-                  )}
-                </div>
-                {canAssign && !templateAssigned ? (
-                  <label className="block space-y-1">
-                    <span className="block text-[10px] font-medium uppercase tracking-wide text-muted">
-                      Assigned user
-                    </span>
-                    <select
-                      className={inputCls}
-                      value={assignments[role.id] ?? ''}
-                      onChange={(e) =>
-                        setAssignments((prev) => ({ ...prev, [role.id]: e.target.value }))
-                      }
-                    >
-                      <option value="">Unassigned (admin signs)</option>
-                      {userOptions.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {userDisplay(u)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <div className="space-y-0.5">
-                    <p className="text-xs text-slate-700">
-                      {assignedId
-                        ? assignedUser
-                          ? userDisplay(assignedUser)
-                          : `Assigned user ${assignedId}`
-                        : 'Unassigned (admin signs)'}
-                    </p>
-                    {templateAssigned && (
-                      <p className="text-[10px] font-medium text-sky-700">
-                        Assigned in BMR template — locked in batch filling
-                      </p>
-                    )}
-                  </div>
-                )}
-                {sig?.name ? (
-                  <p className="text-[11px] leading-5 text-slate-700">
-                    <span className="font-semibold">{String(sig.name)}</span>
-                    {sig.employeeId ? ` (${String(sig.employeeId)})` : ''}
-                    {sig.designation ? ` - ${String(sig.designation)}` : ''}
-                    <br />
-                    <span className="text-muted">
-                      {sig.signedAt ? formatDate(String(sig.signedAt)) : ''}
-                      {sig.method ? ` | e-Signature (${String(sig.method)})` : ''}
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-muted">No signature recorded yet.</p>
-                )}
-                {!sig?.name && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={!canSignRole(role.id)}
-                      title={
-                        canSignRole(role.id)
-                          ? `Sign as ${label}`
-                          : signDisabledReason(role.id)
-                      }
-                      onClick={() => {
-                        if (!canSignRole(role.id)) return;
-                        setErr('');
-                        setSignRole(role.id);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-accent-600 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400 disabled:hover:bg-slate-50"
-                    >
-                      <UserCheck size={12} /> Sign as {label}
-                    </button>
-                    {!canSignRole(role.id) && !isComplete && (
-                      <p className="text-[10px] text-muted">
-                        {signDisabledReason(role.id)}
-                        {waitingForPrevious
-                          ? ` ${label} can then review, sign or throw it back.`
-                          : ''}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {canAssign && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={assign.isPending}
-              onClick={() => assign.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-brand-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
-            >
-              {assign.isPending ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Save signer
-              assignment
-            </button>
-            <span className="text-[10px] text-muted">
-              Only roles not assigned in the BMR template can be reassigned in batch filling. Changing an assigned
-              signer clears an existing signature for that role.
-            </span>
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-brand-950">Section entries</h2>
-            <p className="mt-0.5 text-[11px] text-muted">
-              Fill the fields, tables and images for this BMR section. Changes are stored with the batch and printed in
-              the generated PDF.
-            </p>
-          </div>
         </div>
 
         {etoApplicable && (
@@ -847,6 +783,7 @@ export function TemplateStageForm({ batch, sectionId, stage, locked }: Props) {
               uploadingElementId={upload.isPending ? upload.variables?.elementId : undefined}
               canSignRole={canSignRole}
               signDisabledReason={signDisabledReason}
+              isRoleSigned={(roleId) => Boolean(roleSig(roleId)?.name)}
               onSignRole={(roleId) => {
                 setErr('');
                 setSignRole(roleId);

@@ -52,6 +52,7 @@ interface BmrStageLayoutBase {
   uploadingElementId?: string;
   canSignRole: (roleId: string) => boolean;
   signDisabledReason: (roleId: string) => string;
+  isRoleSigned: (roleId: string) => boolean;
   onSignRole: (roleId: string) => void;
 }
 
@@ -471,6 +472,7 @@ function LayoutTable({
   setField,
   canSignRole,
   signDisabledReason,
+  isRoleSigned,
   onSignRole,
 }: LayoutElementProps) {
   const p = el.props ?? {};
@@ -568,6 +570,17 @@ function LayoutTable({
                 };
                 const autoFilled =
                   !c.isRowNumber && isSignatureColumn(columnMeta, columnMeta.type);
+                const boundRoleId = c.isRowNumber ? null : boundColumnRole(columnMeta);
+                const roleLabel = boundRoleId ? roleDisplayLabel(roles, boundRoleId) : '';
+                const roleSigned = boundRoleId ? isRoleSigned(boundRoleId) : false;
+                const canSign = boundRoleId ? canSignRole(boundRoleId) : false;
+                const signTitle = boundRoleId
+                  ? roleSigned
+                    ? `${roleLabel} has signed this section`
+                    : canSign
+                      ? `Sign as ${roleLabel}`
+                      : signDisabledReason(boundRoleId)
+                  : 'No sign-off role is mapped to this column';
                 const fixedColumn = hasFixedDefault(columnDef) || isRowsFromColumnMatch(p, columnMeta);
                 const seqNo = c.isRowNumber ? 0 : seqMap[c.id] ?? seqMap[c.key] ?? 0;
                 const headerLabel = numberedSignatureLabel(seqNo, c.label);
@@ -586,10 +599,29 @@ function LayoutTable({
                       textAlign: (c.align as CSSProperties['textAlign']) || 'left',
                     }}
                   >
-                    {headerLabel}
-                    {columnDef?.required === true && !autoFilled && !fixedColumn ? (
-                      <span className="text-rose-600"> *</span>
-                    ) : null}
+                    <span className="block">
+                      {headerLabel}
+                      {columnDef?.required === true && !autoFilled && !fixedColumn ? (
+                        <span className="text-rose-600"> *</span>
+                      ) : null}
+                    </span>
+                    {autoFilled && (
+                      <button
+                        type="button"
+                        disabled={!boundRoleId || roleSigned || !canSign}
+                        title={signTitle}
+                        onClick={() => {
+                          if (boundRoleId && !roleSigned && canSign) onSignRole(boundRoleId);
+                        }}
+                        className={`mt-1 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                          roleSigned
+                            ? 'cursor-default border-emerald-300 bg-emerald-50 text-emerald-700'
+                            : 'border-accent-600 bg-white text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-white disabled:text-slate-400 disabled:hover:bg-white'
+                        }`}
+                      >
+                        <UserCheck size={10} /> {roleSigned ? 'Signed' : 'Sign'}
+                      </button>
+                    )}
                   </th>
                 );
               })}
@@ -635,20 +667,12 @@ function LayoutTable({
                       type: columnDef?.type ?? c.type,
                     };
                     const autoFilled = isSignatureColumn(columnMeta, columnMeta.type);
-                    const boundRoleId = boundColumnRole(columnMeta);
                     const generatedColumn = isRowsFromColumnMatch(p, columnMeta);
                     const fixedColumn = generatedColumn || hasFixedDefault(columnDef);
                     const isFilledSignature =
                       val && typeof val === 'object' && ('name' in val || 'signedAt' in val);
 
                     if (autoFilled || isFilledSignature) {
-                      const roleLabel = boundRoleId ? roleDisplayLabel(roles, boundRoleId) : '';
-                      const canSign = boundRoleId ? canSignRole(boundRoleId) : false;
-                      const disabledTitle = boundRoleId
-                        ? canSign
-                          ? `Sign as ${roleLabel}`
-                          : signDisabledReason(boundRoleId)
-                        : 'No sign-off role is mapped to this column';
                       return (
                         <td key={c.id} colSpan={merge?.colSpan} style={{ ...cellStyle, padding: 4 }}>
                           {isFilledSignature ? (
@@ -668,22 +692,12 @@ function LayoutTable({
                               ) : null}
                             </span>
                           ) : (
-                            <div className="space-y-0.5">
-                              <button
-                                type="button"
-                                disabled={!boundRoleId || !canSign}
-                                title={disabledTitle}
-                                onClick={() => {
-                                  if (boundRoleId && canSign) onSignRole(boundRoleId);
-                                }}
-                                className="inline-flex items-center gap-1 rounded border border-accent-600 bg-white px-1.5 py-0.5 text-[9.5px] font-semibold text-accent-700 hover:bg-accent-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-white"
-                              >
-                                <UserCheck size={10} /> Sign
-                              </button>
-                              {roleLabel && (
-                                <span className="block truncate text-[8.5px] text-muted">{roleLabel}</span>
-                              )}
-                            </div>
+                            <span
+                              title="Sign once in the column header to fill the whole column"
+                              className="block px-1.5 py-1 text-center text-[10px] text-muted"
+                            >
+                              —
+                            </span>
                           )}
                         </td>
                       );
