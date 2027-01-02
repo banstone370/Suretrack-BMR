@@ -20,9 +20,7 @@ import {
   resolveSignature,
   resolveTable,
   stripHtmlToText,
-  type SopSelectionInput,
 } from './resolve';
-import { InlineSopSelections } from './SopSourceSelect';
 import type { BmrDocument, BmrElement } from './types';
 import {
   buildSignatureSequence,
@@ -45,14 +43,6 @@ export interface CanvasActions {
   onMoveOrder: (id: string, dir: -1 | 1) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
-  onSetSectionSopSelections?: (sectionId: string, selections: string[]) => void;
-  onSetElementSopSelections?: (elementId: string, field: string, selections: string[]) => void;
-}
-
-function selectionList(value: SopSelectionInput, count: number): string[] {
-  if (Array.isArray(value)) return Array.from({ length: count }, (_, i) => String(value[i] ?? ''));
-  const single = String(value ?? '');
-  return Array.from({ length: count }, () => single);
 }
 
 const SIGNATURE_TYPES = new Set([
@@ -230,26 +220,12 @@ export function DocumentCanvas({ doc, ctx, zoom, selectedId, selectedSectionId, 
                   </div>
                 </div>
                 {section.instructions && (
-                  <div className="mb-2 px-1">
-                    <div className="whitespace-pre-wrap text-[10.5px] italic text-slate-500">
-                      {resolveBmrText(
-                        section.instructions,
-                        ctx,
-                        sectionHint,
-                        Array.isArray(section.sopSelections) ? section.sopSelections : section.sopSelection,
-                      )}
-                    </div>
-                    {countSopOccurrences(section.instructions) > 0 && (
-                      <InlineSopSelections
-                        count={countSopOccurrences(section.instructions)}
-                        selections={
-                          Array.isArray(section.sopSelections)
-                            ? section.sopSelections
-                            : selectionList(section.sopSelection, countSopOccurrences(section.instructions))
-                        }
-                        readOnly={readOnly}
-                        onChange={(next) => actions.onSetSectionSopSelections?.(section.id, next)}
-                      />
+                  <div className="mb-2 whitespace-pre-wrap px-1 text-[10.5px] italic text-slate-500">
+                    {resolveBmrText(
+                      section.instructions,
+                      ctx,
+                      sectionHint,
+                      Array.isArray(section.sopSelections) ? section.sopSelections : section.sopSelection,
                     )}
                   </div>
                 )}
@@ -445,14 +421,7 @@ function CanvasElement({ el, sectionId, containerId, ctx, sectionHint, signature
       }}
     >
       {el.type !== 'columns' && el.type !== 'container' && (
-        <ElementBody
-          el={el}
-          ctx={ctx}
-          sectionHint={sectionHint}
-          signatureSeq={signatureSeq}
-          readOnly={readOnly}
-          actions={actions}
-        />
+        <ElementBody el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />
       )}
       {el.type === 'columns' && (
         <div className="flex" style={{ gap: props.gap ?? 8 }}>
@@ -604,29 +573,16 @@ function conditionVisible(rule: Record<string, any>, ctx: Record<string, any>): 
   }
 }
 
-const TEXT_BODY_TYPES = new Set([
-  'heading',
-  'subheading',
-  'paragraph',
-  'richText',
-  'instructions',
-  'notes',
-]);
-
 function ElementBody({
   el,
   ctx,
   sectionHint,
   signatureSeq,
-  readOnly,
-  actions,
 }: {
   el: BmrElement;
   ctx: Record<string, any>;
   sectionHint?: string;
   signatureSeq?: SignatureSequence;
-  readOnly?: boolean;
-  actions: CanvasActions;
 }) {
   const p = el.props ?? {};
   const type = el.type;
@@ -648,9 +604,6 @@ function ElementBody({
   };
 
   let body: React.ReactNode = null;
-  let sopField: string | null = null;
-  let sopCount = 0;
-  let sopSelection: SopSelectionInput = '';
 
   switch (type) {
     case 'heading':
@@ -728,9 +681,6 @@ function ElementBody({
       break;
     case 'table':
       body = <TablePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
-      sopField = 'title';
-      sopSelection = fieldSopSelections(p, 'title');
-      sopCount = countSopOccurrences(p.title);
       break;
     case 'image':
     case 'imageCaption':
@@ -760,44 +710,14 @@ function ElementBody({
     default:
       if (FIELD_TYPES.has(type)) {
         body = <FieldPreview el={el} ctx={ctx} />;
-        sopField = 'label';
-        sopSelection = fieldSopSelections(p, 'label');
-        sopCount = countSopOccurrences(p.label);
       } else if (SIGNATURE_TYPES.has(type)) {
         body = <SignaturePreview el={el} ctx={ctx} sectionHint={sectionHint} signatureSeq={signatureSeq} />;
-        sopField = 'label';
-        sopSelection = fieldSopSelections(p, 'label');
-        sopCount = countSopOccurrences(p.label);
       } else {
         body = <div className="text-[11px] text-slate-400">[{type}]</div>;
       }
   }
 
-  if (!sopField && TEXT_BODY_TYPES.has(type)) {
-    sopField = 'text';
-    sopSelection = fieldSopSelections(p, 'text');
-    sopCount = countSopOccurrences(p.text);
-  } else if (!sopField && (type === 'bulletList' || type === 'numberedList')) {
-    sopField = 'items';
-    sopSelection = fieldSopSelections(p, 'items');
-    sopCount = Array.isArray(p.items)
-      ? p.items.reduce((sum: number, it: unknown) => sum + countSopOccurrences(it), 0)
-      : 0;
-  }
-
-  return (
-    <>
-      {body}
-      {sopField && sopCount > 0 && (
-        <InlineSopSelections
-          count={sopCount}
-          selections={selectionList(sopSelection, sopCount)}
-          readOnly={readOnly}
-          onChange={(next) => actions.onSetElementSopSelections?.(el.id, sopField as string, next)}
-        />
-      )}
-    </>
-  );
+  return <>{body}</>;
 }
 
 function FieldPreview({ el, ctx }: { el: BmrElement; ctx: Record<string, any> }) {

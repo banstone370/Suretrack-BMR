@@ -4,8 +4,16 @@ import { useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import type { ApiResponse, UserOption } from '../../types';
 import { ALIGN_OPTIONS, DATA_BINDINGS, FONT_FAMILIES } from './definitions';
+import { countSopOccurrences, fieldSopSelections, type SopSelectionInput } from './resolve';
+import { InlineSopSelections } from './SopSourceSelect';
 import { TableDesigner } from './TableDesigner';
 import type { BmrDocument, BmrSection, BmrSignRole, BmrElement } from './types';
+
+function selectionList(value: SopSelectionInput, count: number): string[] {
+  if (Array.isArray(value)) return Array.from({ length: count }, (_, i) => String(value[i] ?? ''));
+  const single = String(value ?? '');
+  return Array.from({ length: count }, () => single);
+}
 
 export type BuilderSelection =
   | { kind: 'doc' }
@@ -540,6 +548,17 @@ function SectionProperties({ selectedSection, readOnly, onChangeSection }: Prope
         <Field label="Instructions (shown below heading)">
           <textarea className={inputCls} rows={3} value={s.instructions ?? ''} onChange={(e) => patch({ instructions: e.target.value })} />
         </Field>
+        {countSopOccurrences(s.instructions) > 0 && (
+          <InlineSopSelections
+            count={countSopOccurrences(s.instructions)}
+            selections={selectionList(
+              Array.isArray(s.sopSelections) ? s.sopSelections : s.sopSelection ?? '',
+              countSopOccurrences(s.instructions),
+            )}
+            readOnly={readOnly}
+            onChange={(next) => patch({ sopSelections: next })}
+          />
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={s.hidden === true} onChange={(e) => patch({ hidden: e.target.checked })} />
@@ -795,6 +814,21 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
     ];
   })();
   const wrapPatch = (patch: Record<string, any>) => onChangeElement({ ...el, props: { ...p, ...patch } });
+  const renderSopSelections = (field: string, count: number) => {
+    if (count <= 0) return null;
+    const existing =
+      p.sopSelections && typeof p.sopSelections === 'object' && !Array.isArray(p.sopSelections)
+        ? (p.sopSelections as Record<string, unknown>)
+        : {};
+    return (
+      <InlineSopSelections
+        count={count}
+        selections={selectionList(fieldSopSelections(p, field), count)}
+        readOnly={readOnly}
+        onChange={(next) => wrapPatch({ sopSelections: { ...existing, [field]: next } })}
+      />
+    );
+  };
   if (el.type === 'columns') return <ColumnsProperties el={el} readOnly={readOnly} onChangeElement={onChangeElement} />;
   const type = el.type;
   const isText = ['heading', 'subheading', 'paragraph', 'richText', 'instructions', 'notes'].includes(type);
@@ -839,6 +873,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                 ))}
               </div>
             )}
+            {renderSopSelections('text', countSopOccurrences(p.text))}
           </>
         )}
         {isList && (
@@ -865,6 +900,12 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                 }
               />
             </Field>
+            {renderSopSelections(
+              'items',
+              Array.isArray(p.items)
+                ? p.items.reduce((sum: number, it: unknown) => sum + countSopOccurrences(it), 0)
+                : 0,
+            )}
           </>
         )}
         {type === 'spacer' && (
@@ -895,6 +936,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                 <input className={inputCls} value={p.label ?? ''} onChange={(e) => wrapPatch({ label: e.target.value })} />
               </Field>
             )}
+            {renderSopSelections('label', countSopOccurrences(p.label))}
             <Field label="Data binding">
               <BindingInput value={p.binding ?? ''} onChange={(v) => wrapPatch({ binding: v })} listId={`bind-${el.id}`} />
             </Field>
@@ -967,6 +1009,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
               process stage; enable the auto Sr. No. column or generate rows from a column as needed.
             </div>
             <TableDesigner props={p} onChange={(patch) => wrapPatch(patch)} roles={sectionRoles} />
+            {renderSopSelections('title', countSopOccurrences(p.title))}
           </div>
         )}
 
@@ -1076,6 +1119,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
             <Field label="Title">
               <input className={inputCls} value={p.title ?? ''} onChange={(e) => wrapPatch({ title: e.target.value })} />
             </Field>
+            {renderSopSelections('title', countSopOccurrences(p.title))}
             {type === 'attachment' && (
               <Field label="Filter">
                 <select className={inputCls} value={p.filter ?? 'all'} onChange={(e) => wrapPatch({ filter: e.target.value })}>
@@ -1142,6 +1186,7 @@ function ElementProperties({ element, selectedSection, readOnly, onChangeElement
                 <input className={inputCls} value={p.label ?? ''} onChange={(e) => wrapPatch({ label: e.target.value })} />
               </Field>
             )}
+            {!isCompactSig && renderSopSelections('label', countSopOccurrences(p.label))}
             {isSig && sectionRoles.length > 0 && (
               <Field
                 label="Sign-off role"

@@ -63,9 +63,9 @@ export function SopOptionNodes({
 }
 
 /**
- * Inline per-occurrence SOP source dropdowns rendered directly in the template
- * canvas (and nowhere in the properties panel). Each `{data_sop}` occurrence
- * gets its own independent selection.
+ * Per-occurrence SOP source dropdowns rendered inside the Properties panel
+ * for the selected section/element. Each `{data_sop}` occurrence gets its own
+ * independent selection.
  */
 export function InlineSopSelections({
   count,
